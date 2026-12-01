@@ -14,10 +14,20 @@ import { RESEARCH_COPY } from './researchTranslation';
 
 const UNCITED_FIGURE_TITLE='Precise figure that could not be tied to a cited source';
 
+/** The parts of a flagged sentence to look for in one line of text. Research
+ * joins a very short sentence onto the one before it, even across bullets
+ * ("Total acidity: 5.7 g/L. pH: 3.55." from two bullets), so a sentence that is
+ * not in the line whole is looked for sentence by sentence. */
+function uncitedParts(line:string,claim:string):string[]{
+ if(!claim)return [];
+ if(line.includes(claim))return [claim];
+ return claim.split(/(?<=[.!?])\s+/).map(part=>part.trim()).filter(part=>part.length>=4&&line.includes(part));
+}
+
 /** Wrap each flagged sentence in a highlight. Sentences come from the same
  * text, so they match as substrings; one that does not is left unmarked. */
 function highlightUncited(line:string,flagged:readonly string[]):ReactNode{
- const hits=flagged.map(claim=>({claim,at:line.indexOf(claim)})).filter(hit=>hit.claim&&hit.at>=0).sort((a,b)=>a.at-b.at);
+ const hits=flagged.flatMap(claim=>uncitedParts(line,claim)).map(claim=>({claim,at:line.indexOf(claim)})).sort((a,b)=>a.at-b.at||b.claim.length-a.claim.length);
  if(!hits.length)return line;
  const out:ReactNode[]=[];let cursor=0;
  for(const hit of hits){if(hit.at<cursor)continue;if(hit.at>cursor)out.push(line.slice(cursor,hit.at));out.push(<mark key={hit.at} className="uncited-figure" title={UNCITED_FIGURE_TITLE}>{hit.claim}<span className="uncited-figure-tag">unverified</span></mark>);cursor=hit.at+hit.claim.length}
