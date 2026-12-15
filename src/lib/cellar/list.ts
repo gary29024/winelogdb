@@ -62,3 +62,9 @@ export async function listCellarPage(db:D1Database,owner:string,q:CellarListQuer
   const items:CellarListItem[]=holdings.map(holding=>({...holding,vintageWindow:vintageWindowFor(windows,holding)}));
   return {items,total,bottles:Number(summary?.bottles??0),nextOffset:offset+limit<total?offset+limit:null};
 }
+
+/** Every holding, for the "Download my journal" cellar spreadsheet. */
+export async function allHoldings(db:D1Database,owner:string):Promise<CellarHolding[]>{
+  const rows=await db.prepare(`SELECT * FROM cellar_holdings c WHERE c.owner_id=? ORDER BY ${orders.producer}`).bind(owner).all<Record<string,unknown>>();
+  return rows.results.map(mapHolding);
+}
