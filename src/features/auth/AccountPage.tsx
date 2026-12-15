@@ -11,6 +11,7 @@ import { setDefaultFriendShare,shareAllExistingWines } from '../wines/friendTags
 import { requestTour } from '../onboarding/useTour';
 import { chapters,firstRun } from '../onboarding/steps';
 import { currentTourState } from '../onboarding/api';
+import { RecentlyDeleted } from '../wines/RecentlyDeleted';
 
 type Friend={id:string;display_name:string;handle?:string|null;defaultShare?:boolean;since?:string};
 type HandleCheck={state:'idle'|'checking'|'available'|'unavailable';message?:string};
@@ -118,6 +119,7 @@ export function AccountPage(){
        </li>)}
       </ul>
      </div>
+     <RecentlyDeleted/>
      <div className="settings-card settings-split"><div><strong>Signed in</strong><span className="settings-hint">{account?.email}</span></div><button type="button" onClick={()=>void logout()}>Sign out</button></div>
 
     </section>

@@ -4,6 +4,8 @@ import { reconcileOperation,settle } from './credits';
 import { meteredBucket } from './storage';
 import { outboxStatement } from '../../src/lib/credits/outbox';
 import { WINE_RESEARCH_RECOVERY_MS } from '../../src/lib/research/recoveryPolicy';
+import { expireDeletedWines } from '../../src/lib/journal/recentlyDeleted';
+import { photoObjectKeys } from '../../src/lib/r2/thumbnails';
 
 /** Reuse the outbox and the existing poll handler to apply a late saved reply. */
 async function recoverSavedWineReply(db:D1Database,op:CreditOperation){
@@ -140,6 +142,8 @@ export async function maintainJobs(db:D1Database,queue:Queue<unknown>,bucket?:R2
   db.prepare('DELETE FROM queue_deliveries WHERE id IN (SELECT d.id FROM queue_deliveries d LEFT JOIN queue_outbox o ON o.id=d.id WHERE d.done=1 AND d.lease_until<? AND o.id IS NULL LIMIT 100)').bind(seconds()-7*86400),
   db.prepare("DELETE FROM provider_operations WHERE id IN (SELECT p.id FROM provider_operations p JOIN credit_operations o ON o.id=p.operation_id WHERE o.status IN ('complete','failed') AND p.state='saved' AND p.updated_at<? LIMIT 100)").bind(new Date(Date.now()-7*86400_000).toISOString())
  ]);
+ // Recently deleted wines past 30 days: their photos join storage_deletions below.
+ await expireDeletedWines(db,photoObjectKeys);
  if(bucket){
   await db.prepare('DELETE FROM shared_photos WHERE image_id IN (SELECT p.image_id FROM shared_photos p LEFT JOIN wine_images i ON i.id=p.image_id WHERE i.wine_id IS NULL LIMIT 2)').run();
   const pending=await db.prepare('SELECT * FROM storage_deletions LIMIT 2').all<{object_key:string;owner_id:string}>();
