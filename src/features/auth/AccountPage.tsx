@@ -11,6 +11,7 @@ import { setDefaultFriendShare,shareAllExistingWines } from '../wines/friendTags
 import { requestTour } from '../onboarding/useTour';
 import { chapters,firstRun } from '../onboarding/steps';
 import { currentTourState } from '../onboarding/api';
+import { RecentlyDeleted } from '../wines/RecentlyDeleted';
 
 type Friend={id:string;display_name:string;handle?:string|null;defaultShare?:boolean;since?:string};
 type HandleCheck={state:'idle'|'checking'|'available'|'unavailable';message?:string};
@@ -124,6 +125,7 @@ export function AccountPage(){
       <div className="settings-card-head"><h2>Download my journal</h2><small>Your own wines and cellar as spreadsheets that open in Excel, Numbers or Google Sheets. Photos are not included.</small></div>
       <div className="settings-row"><a className="button" href="/api/export/journal.csv" download>Journal spreadsheet</a><a className="button" href="/api/export/cellar.csv" download>Cellar spreadsheet</a></div>
      </div>
+     <RecentlyDeleted/>
      <div className="settings-card settings-split"><div><strong>Signed in</strong><span className="settings-hint">{account?.email}</span></div><button type="button" onClick={()=>void logout()}>Sign out</button></div>
 
     </section>
