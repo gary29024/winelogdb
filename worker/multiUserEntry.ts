@@ -2,6 +2,7 @@ import legacy from './structureEntry';
 import {serveLosslessMap} from './losslessMapAssets';
 import { ApiError,json,seconds,stamp,type IdentityEnv } from './multiUser/common';
 import { authenticate,authRoute,verifyOrigin } from './multiUser/auth';
+import { runBackups,type BackupEnv } from './backup';
 import { socialRoute } from './multiUser/social';
 import { adminRoute,deploymentAiCost } from './multiUser/admin';
 import { aiRoute,creditRead,publicAiResponse,quote,reserve,saveOperationResponse,reconcileOperation,stopWaitingForWineResearch,wineTargets,settle,type CreditOperation } from './multiUser/credits';
@@ -262,5 +263,5 @@ export default {
   }
   await flushOutbox(env.DB,env.RESEARCH_QUEUE);
  },
- async scheduled(_event:ScheduledController,env:MultiUserEnv){await maintainJobs(env.DB,env.RESEARCH_QUEUE,env.WINE_IMAGES);await recoverRollouts(env);await env.DB.prepare("INSERT INTO rollout_state(name,value) VALUES('last_maintenance',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value").bind(stamp()).run()}
+ async scheduled(_event:ScheduledController,env:MultiUserEnv){await maintainJobs(env.DB,env.RESEARCH_QUEUE,env.WINE_IMAGES);await recoverRollouts(env);await runBackups(env as MultiUserEnv&BackupEnv);await env.DB.prepare("INSERT INTO rollout_state(name,value) VALUES('last_maintenance',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value").bind(stamp()).run()}
 };
