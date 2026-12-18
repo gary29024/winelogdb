@@ -13,7 +13,7 @@ Not listed: the routes `multiUserEntry.ts` answers itself (`/api/auth/*`, `/api/
 `worker/multiUser/`; and three features `structureEntry.ts` passes every request to first, each
 matching its own addresses (parcel producer links, group scans and Champagne extraction).
 
-103 addresses, 10 of them declared by more than one layer.
+107 addresses, 10 of them declared by more than one layer.
 
 | Method | Address | Declared in (outermost first) |
 | --- | --- | --- |
@@ -40,6 +40,10 @@ matching its own addresses (parcel producer links, group scans and Champagne ext
 | PUT | `/api/cellar/:id` | `worker/cuveeEntry.ts` |
 | DELETE | `/api/cellar/:id` | `worker/cuveeEntry.ts` |
 | GET | `/api/cuvees/resolve` | `worker/cuveeEntry.ts` |
+| GET | `/api/deleted-wines` | `worker/index.ts` |
+| POST | `/api/deleted-wines/:id/restore` | `worker/index.ts` |
+| GET | `/api/export/cellar.csv` | `worker/index.ts` |
+| GET | `/api/export/journal.csv` | `worker/index.ts` |
 | GET | `/api/images/:id` | `worker/index.ts` |
 | GET | `/api/journal` | `worker/structureEntry.ts` → `worker/cuveeEntry.ts` |
 | POST | `/api/journal/batch-experience` | `worker/cuveeEntry.ts` |

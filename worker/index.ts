@@ -9,6 +9,8 @@ import { grapeGroup } from '../src/lib/wine/grapes';
 import { cors } from 'hono/cors';
 import { requestOwner } from './identity';
 import { listTagCounts } from '../src/lib/journal/tagCounts';
+import { cellarCsv,exportFileName,journalCsv } from '../src/lib/journal/exportJournal';
+import { keepDeletedWine,listDeletedWines,RECENTLY_DELETED_DAYS,restoreDeletedWine,RestoreError,snapshotWine } from '../src/lib/journal/recentlyDeleted';
 import { createObjectKey } from '../src/lib/r2/keys';
 import { wineInputSchema,type WineInput } from '../src/lib/db/schema';
 import { dimensionsSchema, validateBatch } from '../src/features/uploads/validation';
@@ -109,6 +111,11 @@ app.get('/api/wines',async c=>{
 
 // The hashtags on this person's own wines, with a count each, for the list on the Search page.
 app.get('/api/tags',async c=>c.json({items:await listTagCounts(c.env.DB,c.get('userId'))}));
+
+// "Download my journal" on the Account page: this person's own wines, or cellar, as a spreadsheet file.
+const csvDownload=(body:string,name:string)=>new Response(body,{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':`attachment; filename="${name}"`,'Cache-Control':'no-store'}});
+app.get('/api/export/journal.csv',async c=>csvDownload(await journalCsv(c.env.DB,c.get('userId')),exportFileName('journal')));
+app.get('/api/export/cellar.csv',async c=>csvDownload(await cellarCsv(c.env.DB,c.get('userId')),exportFileName('cellar')));
 
 app.get('/api/wines/:id',async c=>{
  const id=c.req.param('id'),owner=c.get('userId');
@@ -350,25 +357,34 @@ app.put('/api/wines/:id',async c=>{
 
 app.delete('/api/wines/:id',async c=>{
  const id=c.req.param('id'),owner=c.get('userId');
- const images=await c.env.DB.prepare('SELECT object_key FROM wine_images WHERE wine_id=? AND owner_id=?').bind(id,owner).all<{object_key:string}>();
+ // A copy of the wine's rows goes to Recently deleted in the same batch, so it
+ // can be put back for 30 days. Its photos stay in storage until that copy
+ // expires (expireDeletedWines in the maintenance sweep).
+ const taken=await snapshotWine(c.env.DB,owner,id);
+ if(!taken)return c.json({error:'Not found'},404);
  // The wine and the two records that hang off it go in one batch, which D1 runs
  // as a single transaction. An outer layer used to clear them in a second step
  // after this route had answered, so a failure there left structure notes behind
  // for a wine that no longer existed. Both are keyed by this owner and wine, so
  // on an id that matches nothing they delete nothing.
- const [deleted]=await c.env.DB.batch([
+ // Photo rows go first: deleting the wine would otherwise only detach them
+ // (their wine_id is ON DELETE SET NULL), leaving rows no wine owns.
+ const [,,deleted]=await c.env.DB.batch([
+  keepDeletedWine(c.env.DB,owner,taken),
+  c.env.DB.prepare('DELETE FROM wine_images WHERE owner_id=? AND wine_id=?').bind(owner,id),
   c.env.DB.prepare('DELETE FROM wines WHERE id=? AND owner_id=?').bind(id,owner),
   c.env.DB.prepare('DELETE FROM wine_tasting_structures WHERE owner_id=? AND wine_id=?').bind(owner,id),
   c.env.DB.prepare('DELETE FROM wine_sparkling_details WHERE owner_id=? AND wine_id=?').bind(owner,id)
  ]);
  if(!deleted.meta.changes)return c.json({error:'Not found'},404);
- // One statement and one R2 batch for the whole set: deleting a twelve-photo wine
- // used to cost twelve serial D1 round trips.
- if(images.results.length){
-  await c.env.DB.batch(images.results.map(image=>c.env.DB.prepare('DELETE FROM wine_images WHERE object_key=?').bind(image.object_key)));
-  await Promise.allSettled(images.results.map(image=>c.env.WINE_IMAGES.delete(photoObjectKeys(image.object_key))));
- }
  return c.body(null,204);
+});
+
+// Recently deleted, on the Account page: wines deleted in the last 30 days, and putting one back.
+app.get('/api/deleted-wines',async c=>c.json({items:await listDeletedWines(c.env.DB,c.get('userId')),days:RECENTLY_DELETED_DAYS}));
+app.post('/api/deleted-wines/:id/restore',async c=>{
+ try{return c.json({id:await restoreDeletedWine(c.env.DB,c.get('userId'),c.req.param('id'))})}
+ catch(error){if(error instanceof RestoreError)return c.json({error:error.message},error.status);throw error}
 });
 
 app.get('/api/images/:id',c=>serveWineImage(c.req.raw,c.env,c.get('userId'),c.req.param('id'),c.executionCtx));

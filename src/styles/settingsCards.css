@@ -21,6 +21,8 @@
 .settings-page .settings-content .settings-card input:not([type=checkbox]){min-height:40px;padding:8px 10px;font-size:.9rem}
 .settings-page .settings-content .settings-card label{display:grid;gap:5px;flex-direction:initial;justify-content:initial}
 .settings-page .settings-content .settings-card button,.settings-page .settings-content .settings-request button,.settings-page .settings-content .settings-savebar button,.settings-card .button{min-height:40px;padding:0 14px;font-size:.84rem;white-space:nowrap}
+/* Link-shaped actions (downloads) sit and centre like the buttons beside them. */
+.settings-card a.button{display:inline-flex;align-items:center;justify-content:center}
 .settings-page .settings-content button.settings-primary{background:var(--wine-fill);border-color:var(--wine-fill);color:var(--on-accent)}
 .settings-page .settings-content button.settings-primary:hover:not(:disabled){filter:brightness(.94);background:var(--wine-fill)}
 .settings-page .settings-content button.settings-quiet{border-color:transparent;background:transparent;color:var(--ink-6)}
