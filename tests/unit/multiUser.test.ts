@@ -217,6 +217,27 @@ describe('shared wines as recipient journal history',()=>{
   expect(summary).toMatchObject({total_wines:1,priced_wines:0,countries:1});
   expect(database.sql.prepare("SELECT count(*) AS n FROM wines WHERE owner_id='bob'").get()!.n).toBe(0);
  });
+ it('downloads only the signed-in member\'s own wines as a spreadsheet, and only when signed in',async()=>{
+  database.sql.exec(`
+   INSERT INTO friendships(user_id,friend_id) VALUES('alice','bob'),('bob','alice');
+   INSERT INTO wines(id,owner_id,producer,wine_name,created_at,updated_at) VALUES
+    ('alice-shared','alice','Domaine Alice','Shared With Bob','2026-09-09T12:00:00Z','2026-09-09T12:00:00Z'),
+    ('bob-own','bob','Domaine Bob','Bob Own','2026-09-09T12:00:00Z','2026-09-09T12:00:00Z');
+   INSERT INTO wine_shares(wine_id,owner_id,recipient_id,created_at) VALUES('alice-shared','alice','bob','2026-09-10T12:00:00Z');
+  `);
+  database.sql.prepare('INSERT INTO auth_sessions VALUES(?,?,?)').run(await hash('bob-session'),'bob',seconds()+3600);
+  const e={...env(),WINE_IMAGES:{},RESEARCH_QUEUE:{send:vi.fn()},ASSETS:{fetch:vi.fn(async()=>Response.json({error:'Not found'},{status:404}))}} as unknown as Parameters<typeof publicWorker.fetch>[1];
+  const context={waitUntil:()=>undefined} as unknown as ExecutionContext;
+  const download=(cookie?:string)=>publicWorker.fetch(new Request('https://wine.example/api/export/journal.csv',{headers:cookie?{Cookie:cookie}:{}}),e,context);
+
+  const signedIn=await download('__Host-winelog=bob-session');
+  expect(signedIn.status).toBe(200);
+  expect(signedIn.headers.get('Content-Disposition')).toMatch(/^attachment; filename="winelog-journal-\d{4}-\d{2}-\d{2}\.csv"$/);
+  const body=await signedIn.text();
+  expect(body).toContain('Domaine Bob');
+  expect(body).not.toContain('Domaine Alice');
+  expect((await download()).status).toBe(401);
+ });
  it('lets the recipient favorite a shared journal wine without changing the source owner',async()=>{
   database.sql.exec(`
    INSERT INTO friendships(user_id,friend_id) VALUES('alice','bob'),('bob','alice');
