@@ -9,6 +9,7 @@ import { grapeGroup } from '../src/lib/wine/grapes';
 import { cors } from 'hono/cors';
 import { requestOwner } from './identity';
 import { listTagCounts } from '../src/lib/journal/tagCounts';
+import { cellarCsv,exportFileName,journalCsv } from '../src/lib/journal/exportJournal';
 import { createObjectKey } from '../src/lib/r2/keys';
 import { wineInputSchema,type WineInput } from '../src/lib/db/schema';
 import { dimensionsSchema, validateBatch } from '../src/features/uploads/validation';
@@ -109,6 +110,11 @@ app.get('/api/wines',async c=>{
 
 // The hashtags on this person's own wines, with a count each, for the list on the Search page.
 app.get('/api/tags',async c=>c.json({items:await listTagCounts(c.env.DB,c.get('userId'))}));
+
+// "Download my journal" on the Account page: this person's own wines, or cellar, as a spreadsheet file.
+const csvDownload=(body:string,name:string)=>new Response(body,{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':`attachment; filename="${name}"`,'Cache-Control':'no-store'}});
+app.get('/api/export/journal.csv',async c=>csvDownload(await journalCsv(c.env.DB,c.get('userId')),exportFileName('journal')));
+app.get('/api/export/cellar.csv',async c=>csvDownload(await cellarCsv(c.env.DB,c.get('userId')),exportFileName('cellar')));
 
 app.get('/api/wines/:id',async c=>{
  const id=c.req.param('id'),owner=c.get('userId');

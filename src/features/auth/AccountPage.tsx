@@ -118,6 +118,12 @@ export function AccountPage(){
        </li>)}
       </ul>
      </div>
+     {/* Plain links, not fetches: the browser saves the file itself, with the
+         sign-in cookie, and shows its own download progress. */}
+     <div className="settings-card">
+      <div className="settings-card-head"><h2>Download my journal</h2><small>Your own wines and cellar as spreadsheets that open in Excel, Numbers or Google Sheets. Photos are not included.</small></div>
+      <div className="settings-row"><a className="button" href="/api/export/journal.csv" download>Journal spreadsheet</a><a className="button" href="/api/export/cellar.csv" download>Cellar spreadsheet</a></div>
+     </div>
      <div className="settings-card settings-split"><div><strong>Signed in</strong><span className="settings-hint">{account?.email}</span></div><button type="button" onClick={()=>void logout()}>Sign out</button></div>
 
     </section>
