@@ -8,12 +8,14 @@ runs:
         node-version: 24
     - uses: oven-sh/setup-bun@v2
       with:
-        bun-version: 1.2.15
+        bun-version: 1.4.4
     - uses: actions/cache@v4
       with:
         path: ~/.bun/install/cache
-        key: ${{ runner.os }}-bun-1.2.15-${{ hashFiles('package.json') }}
-        restore-keys: ${{ runner.os }}-bun-1.2.15-
+        key: ${{ runner.os }}-bun-1.4.4-${{ hashFiles('bun.lock') }}
+        restore-keys: ${{ runner.os }}-bun-1.4.4-
     - name: Install dependencies
       shell: bash
-      run: bun install
+      # Fails instead of quietly resolving newer versions when package.json and
+      # bun.lock disagree; run `bun install` locally and commit bun.lock.
+      run: bun install --frozen-lockfile

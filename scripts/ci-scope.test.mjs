@@ -57,7 +57,7 @@ test('shared risk boundaries and unknown files get full coverage', () => {
     // WebKit follows layout: a database or auth change does not change rendering.
     assert.equal(scope.webkit, false, path);
   }
-  for (const path of ['package.json', 'playwright.iphone.config.ts', '.github/workflows/ci.yml']) {
+  for (const path of ['package.json', 'bun.lock', 'playwright.iphone.config.ts', '.github/workflows/ci.yml']) {
     assert.equal(chooseScope([path]).webkit, true, path);
   }
   assert.equal(chooseScope(['src/lib/db/x.ts', 'src/app.css']).webkit, true);

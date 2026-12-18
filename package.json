@@ -1,6 +1,7 @@
 {
   "name": "winelogdb",
   "private": true,
+  "packageManager": "bun@1.4.4",
   "version": "1.4.0",
   "type": "module",
   "scripts": {

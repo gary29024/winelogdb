@@ -23,6 +23,7 @@ The production entrypoint is `worker/multiUserEntry.ts`.
 ## Requirements
 
 - Node 24 is recommended. The repository includes `.node-version` with `24` so Cloudflare Builds uses the same major version as CI.
+- Bun 1.4 installs the dependencies. `bun.lock` pins every version, and `packageManager` in `package.json` tells Cloudflare Builds to install with the same Bun, so production gets exactly what CI tested.
 - A Cloudflare account.
 - A Google Cloud project for Google sign-in.
 - Existing Gemini / AI Gateway credentials for WineLog's AI features.
@@ -133,7 +134,7 @@ Do not recreate the existing R2 bucket.
 Once runtime settings and secrets are configured:
 
 ```powershell
-npm install
+bun install
 npm run deploy
 ```
 

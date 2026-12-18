@@ -36,7 +36,7 @@ const nothing = (reason, research = true) => ({ reason, research, quality: false
 const touchesLayout = path => /\.css$/.test(path) || path.startsWith('src/components/') || path.startsWith('src/lib/ui/') ||
   path === 'index.html' || path.startsWith('public/') || /^src\/(App|main)\./.test(path) ||
   path.endsWith('iphone-layout.spec.ts') || path.endsWith('lwin-edit.spec.ts') || path.startsWith('tests/e2e/fixtures/') ||
-  /^playwright(\.iphone)?\.config\.ts$/.test(path) || path === 'package.json' || path.startsWith('.github/');
+  /^playwright(\.iphone)?\.config\.ts$/.test(path) || path === 'package.json' || path === 'bun.lock' || path.startsWith('.github/');
 
 /**
  * `draft`: a draft PR runs lint, build and unit tests only; browser flows and the
@@ -65,7 +65,7 @@ function choosePaths(paths) {
     path.startsWith('src/lib/db/') || path.startsWith('src/lib/auth/') ||
     path.startsWith('src/lib/credits/') || path.startsWith('worker/multiUser/') ||
     /^worker\/(entry|index|multiUserEntry)\.ts$/.test(path) ||
-    /^(package(-lock)?\.json|vitest\.config\.ts|playwright(\.iphone)?\.config\.ts|vite\.config\.ts|wrangler\.jsonc|tsconfig.*\.json|eslint\.config\.js)$/.test(path) ||
+    /^(package(-lock)?\.json|bun\.lock|vitest\.config\.ts|playwright(\.iphone)?\.config\.ts|vite\.config\.ts|wrangler\.jsonc|tsconfig.*\.json|eslint\.config\.js)$/.test(path) ||
     path === 'scripts/ci-scope.mjs' || path === 'scripts/source-text-tests.mjs'
   )) return full('wide or cross-cutting change', layout);
 
