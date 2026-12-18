@@ -3,6 +3,7 @@ import { ApiError,body,json,ownerOnly,positive,settings,stamp,textField,type Ide
 import { MEMBER_AI_ACTIONS,memberAccessWeek,memberAiAccessForUsers,memberAiPolicies,type MemberAiAction } from './memberAccess';
 import { marginalCostUsd,monthGroundingUsd,readAiRates,tokenCostUsd,type AiRateEnv } from '../../src/lib/usage/rates';
 import { billingMonth } from '../../src/lib/usage/billingPeriod';
+import { backupStatus } from '../backup';
 
 type MemberUsageRow={owner_id:string;kind:string;model:string;tier:string;requests:number;search_queries:number;prompt_tokens:number;output_tokens:number;units:number};
 type MemberUsageKind={kind:string;requests:number;searchQueries:number;units:number;estimatedMarginalUsd:number};
@@ -47,17 +48,17 @@ export async function memberAiUsage(db:D1Database,env:AiRateEnv){
 export async function adminRoute(request:Request,env:IdentityEnv&AiRateEnv,member:Member):Promise<Response|null>{
  const path=new URL(request.url).pathname;if(!path.startsWith('/api/admin/'))return null;ownerOnly(member);
  if(path==='/api/admin/overview'&&request.method==='GET'){
-  const [members,prices,settingsValue,aiCost,memberUsage,storage,rollout,reviewOperations,actionPolicies]=await Promise.all([
+  const [members,prices,settingsValue,aiCost,memberUsage,storage,rollout,reviewOperations,actionPolicies,backups]=await Promise.all([
    env.DB.prepare('SELECT u.*,w.balance,w.reserved FROM app_users u JOIN credit_wallets w ON w.user_id=u.id ORDER BY u.created_at').all(),
    env.DB.prepare('SELECT * FROM credit_prices ORDER BY created_at DESC LIMIT 100').all(),
    settings(env.DB).catch(()=>null),deploymentAiCost(env.DB,env),memberAiUsage(env.DB,env),
    env.DB.prepare('SELECT owner_id,byte_size,metered_byte_size FROM storage_totals').all(),env.DB.prepare('SELECT * FROM rollout_state').all(),
    env.DB.prepare("SELECT id,user_id,path,status,reserved,created_at,updated_at FROM credit_operations WHERE status='review' ORDER BY created_at LIMIT 50").all(),
-   memberAiPolicies(env.DB)
+   memberAiPolicies(env.DB),backupStatus(env.DB).catch(()=>null)
   ]);
   const memberRows=members.results as Array<{id:string;role:string}>,memberIds=memberRows.filter(item=>item.role==='member').map(item=>item.id);
   const actionAccess=await memberAiAccessForUsers(env.DB,memberIds);
-  return json({members:members.results,prices:prices.results,settings:settingsValue,aiCost,memberUsage,actionPolicies,actionAccess,storage:storage.results,rollout:rollout.results,reviewOperations:reviewOperations.results,actions:CREDIT_ACTIONS});
+  return json({members:members.results,prices:prices.results,settings:settingsValue,aiCost,memberUsage,actionPolicies,actionAccess,storage:storage.results,rollout:rollout.results,reviewOperations:reviewOperations.results,backups,actions:CREDIT_ACTIONS});
  }
  const release=path.match(/^\/api\/admin\/operations\/([^/]+)\/release$/);
  if(release&&request.method==='POST'){

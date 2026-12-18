@@ -13,7 +13,8 @@ type MemberUsage={userId:string;requests:number;searchQueries:number;promptToken
 type ActionPolicy={action:string;label:string;accessMode:'included'|'allowance';weeklyLimit:number};
 type ActionAllowance={action:string;label:string;accessMode:'included'|'allowance';baseLimit:number;granted:number;limit:number;used:number;pending:number;remaining:number|null;weekStart:string;resetsAt:string};
 type MemberActionAccess={userId:string;actions:ActionAllowance[]};
-type Overview={members:Member[];actions:string[];settings:Record<string,unknown>|null;prices:Array<{id:string;action:string;credits:number}>;aiCost:{month:string;usd:number;searches:number;freeRemaining?:number};memberUsage:{month:string;items:MemberUsage[]};actionPolicies:ActionPolicy[];actionAccess:MemberActionAccess[];storage:Array<{owner_id:string;byte_size:number;metered_byte_size:number}>;reviewOperations:Array<{id:string;user_id:string;path:string;created_at:string}>};
+type BackupStatus={photos:{copied:number;bytes:number;waiting:number};databaseRuns:Array<{id:string;started_at:string;finished_at:string|null;rows_written:number;bytes_written:number}>};
+type Overview={backups?:BackupStatus|null;members:Member[];actions:string[];settings:Record<string,unknown>|null;prices:Array<{id:string;action:string;credits:number}>;aiCost:{month:string;usd:number;searches:number;freeRemaining?:number};memberUsage:{month:string;items:MemberUsage[]};actionPolicies:ActionPolicy[];actionAccess:MemberActionAccess[];storage:Array<{owner_id:string;byte_size:number;metered_byte_size:number}>;reviewOperations:Array<{id:string;user_id:string;path:string;created_at:string}>};
 type RolloutState='not_started'|'paused'|'running'|'complete';
 type RolloutStatus={places?:{state:RolloutState;processed:number;total:number;corrected:number;kept:number;unrecorded:number;error:string|null};translation?:{state:RolloutState;wines:{processed:number;total:number};producers:{processed:number;total:number};sections:number;error:string|null};lwinCurrent?:{total:number;automatic:number;manual:number;identityConflicts:number;fieldUpdates:number;needsReview:number;withoutLwin:number;optedOut:number};storage:{state:RolloutState;objects:number;error:string|null};research:{state:RolloutState;wines:{processed:number;total:number};producers:{processed:number;total:number};error:string|null};lwin:{state:RolloutState;processed:number;total:number;matched:number;ambiguous:number;unmatched:number;conflict:number;error:string|null};lwinValidation:{state:RolloutState;processed:number;total:number;verified:number;review:number;error:string|null;reviewListUnavailable?:boolean;reviewItems:Array<{id:string;producer:string;wineName:string;lwin7:string;candidates:string[]}>};lwinAi:{state:RolloutState;processed:number;total:number;matched:number;deterministic:number;ai:number;review:number;error:string|null}};
 type RolloutAction='storage'|'research'|'lwin'|'lwin-validate'|'lwin-ai'|'translate'|'places';
@@ -42,6 +43,7 @@ function heldOperationLabel(path:string){
  if(path==='/api/recognition')return 'Photo recognition';
  return path;
 }
+const gigabytes=(bytes:number)=>bytes>=1e9?`${(bytes/1e9).toFixed(1)} GB`:`${Math.max(0,Math.round(bytes/1e6))} MB`;
 export function AdminPage(){
  const [section,selectSection]=usePageSection(sections,'members',{hash:'#member-usage',section:'members'});
  const [data,setData]=useState<Overview|null>(null),[config,setConfig]=useState<Record<string,unknown>>(defaults),[savedConfig,setSavedConfig]=useState<Record<string,unknown>>(defaults),[policies,setPolicies]=useState<ActionPolicy[]>([]),[savedPolicies,setSavedPolicies]=useState<ActionPolicy[]>([]),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[rolloutStatus,setRolloutStatus]=useState<RolloutStatus|null>(null);
@@ -195,6 +197,11 @@ export function AdminPage(){
    <div><dt>Without LWIN</dt><dd>{rolloutStatus.lwinCurrent.withoutLwin}{rolloutStatus.lwinCurrent.optedOut>0&&<small> {rolloutStatus.lwinCurrent.optedOut} on purpose</small>}</dd></div>
   </dl>
   <p className="settings-hint">Identity conflicts: {rolloutStatus.lwinCurrent.identityConflicts} · Field suggestions only: {rolloutStatus.lwinCurrent.fieldUpdates}. A field suggestion does not mean the link is wrong, and confirming a link protects it.</p>
+ </section>}
+ {data?.backups&&<section className="settings-card" aria-label="Backups">
+  <div className="settings-card-head"><h2>Backups</h2><small>Copies in the separate winelog-backup bucket</small></div>
+  <p className="settings-hint">Photos: {data.backups.photos.copied} copied ({gigabytes(data.backups.photos.bytes)}){data.backups.photos.waiting?`, ${data.backups.photos.waiting} still to copy`:', all copied'}.</p>
+  <p className="settings-hint">Database: {(()=>{const done=data.backups.databaseRuns.find(run=>run.finished_at),going=data.backups.databaseRuns.find(run=>!run.finished_at);return [done?`last full copy ${done.id} (${done.rows_written.toLocaleString()} rows, ${gigabytes(done.bytes_written)})`:'no full copy yet',going?`copy ${going.id} in progress`:''].filter(Boolean).join('; ')})()}.</p>
  </section>}
  {rolloutStatus&&<section className="settings-card" aria-label="Background jobs">
   <div className="settings-card-head"><h2>Background jobs</h2><small>Safe to leave this page. Results cover all accounts.</small></div>

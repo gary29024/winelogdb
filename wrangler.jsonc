@@ -31,7 +31,9 @@
     // the reserved reference/ prefix. Reference code must never enumerate or
     // delete outside reference/, and photo cleanup must remain wine-key scoped.
     { "binding": "WINE_IMAGES", "bucket_name": "winelog-private" },
-    { "binding": "REFERENCE_DATA", "bucket_name": "winelog-private" }
+    { "binding": "REFERENCE_DATA", "bucket_name": "winelog-private" },
+    // Weekly backups (worker/backup.ts, docs/backups.md). Create this bucket before deploying.
+    { "binding": "BACKUPS", "bucket_name": "winelog-backup" }
   ],
   "queues": {
     "producers": [{ "binding": "RESEARCH_QUEUE", "queue": "winelog-research" }],
