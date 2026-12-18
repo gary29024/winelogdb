@@ -6,7 +6,10 @@ describe('persisted AI response accounting',()=>{
   it('deduplicates batch polling in both the event ledger and monthly totals',async()=>{
     const {db,sqlite}=migratedSqliteD1(),writeDataPoint=vi.fn();
     vi.useFakeTimers({toFake:['Date']});
-    vi.setSystemTime(new Date('2026-09-10T12:00:00.000Z'));
+    // Mid-month of the real current month: the ledger prunes events older than
+    // 90 days against SQLite's real clock, so a fixed calendar date goes stale.
+    const today=new Date();
+    vi.setSystemTime(new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth(),10,12)));
     try{
       const event={kind:'scan_batch' as const,runId:'session',eventId:'provider-job:item',model:'gemini-test',tier:'batch' as const,promptTokens:1200,outputTokens:400,units:1};
       await recordAiUsage({DB:db,AI_USAGE:{writeDataPoint}},'owner',event);

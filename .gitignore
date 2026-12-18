@@ -11,10 +11,10 @@ test-results/
 *.log
 *.tsbuildinfo
 
-# CI installs with bun and no lockfile is tracked; keep a locally generated
-# npm lockfile out of the repository so it cannot pin a different resolution.
+# bun.lock is the one tracked lockfile: CI and Cloudflare Builds both install
+# from it, so production gets exactly the versions the tests ran on. Keep a
+# locally generated npm lockfile out so it cannot pin a different resolution.
 package-lock.json
-bun.lock
 
 # Python map-builder caches
 __pycache__/
