@@ -16,10 +16,12 @@ Recognition is server-only and schema constrained. Returned JSON is parsed with 
 
 ## Local development
 
-Requires Node 22.13+ (Node 24 recommended for SQLite tests) and a Cloudflare account.
+Requires Node 22.13+ (Node 24 recommended for SQLite tests), [Bun](https://bun.sh) 1.4 and a Cloudflare account.
+`bun install` installs the exact versions in `bun.lock`, the same ones CI tests and Cloudflare Builds deploys.
+After changing a dependency in `package.json`, run `bun install` and commit the updated `bun.lock`.
 
 ```bash
-npm install
+bun install
 cp .dev.vars.example .dev.vars
 # Fill local-only secrets; never commit .dev.vars
 npm run db:migrate:local

@@ -123,6 +123,17 @@ export async function maintainOperation(db:D1Database,op:CreditOperation){
  * run stays small. Raise with care: every run also does the cleanup below.
  */
 export const MAINTAINED_OPERATIONS_PER_RUN=6;
+/** Research batch rows show as "running" for good when nothing will ever finish them
+ * (no live credit operation, directly or through a producer campaign) and they
+ * have not moved for two weeks, far beyond any provider batch or the 48-hour
+ * reply recovery. Closing them lets the 30-day tidy-up in batchJobStore remove them. */
+export const STALE_RESEARCH_JOB_DAYS=14;
+const staleResearchJobs=(db:D1Database)=>db.prepare(`UPDATE research_batch_jobs SET status='failed',error=coalesce(error,'Closed after ${STALE_RESEARCH_JOB_DAYS} days without progress'),updated_at=?
+ WHERE id IN (SELECT b.id FROM research_batch_jobs b WHERE b.status='running' AND b.updated_at<?
+  AND NOT EXISTS(SELECT 1 FROM credit_operations c WHERE c.user_id=b.owner_id AND (c.run_id=b.request_id OR c.id=b.request_id) AND c.status IN ('reserved','running','review'))
+  AND NOT EXISTS(SELECT 1 FROM producer_research_campaign_items i JOIN credit_operations c ON c.run_id=i.campaign_id AND c.user_id=b.owner_id
+   WHERE i.request_id=b.request_id AND c.status IN ('reserved','running','review'))
+  LIMIT 20)`).bind(stamp(),new Date(Date.now()-STALE_RESEARCH_JOB_DAYS*86400_000).toISOString());
 export async function maintainJobs(db:D1Database,queue:Queue<unknown>,bucket?:R2Bucket){
  // Queue expiry or a DLQ delivery cannot erase the durable dispatch record.
  // Operation-free cleanup messages need the same recovery as active AI work.
@@ -140,7 +151,8 @@ export async function maintainJobs(db:D1Database,queue:Queue<unknown>,bucket?:R2
    JOIN queue_deliveries d ON d.id=o.id AND d.done=1 LEFT JOIN credit_operations c ON c.id=o.operation_id
    WHERE o.sent_at<? AND (o.operation_id IS NULL OR c.status IN ('complete','failed')) LIMIT 100)`).bind(seconds()-7*86400),
   db.prepare('DELETE FROM queue_deliveries WHERE id IN (SELECT d.id FROM queue_deliveries d LEFT JOIN queue_outbox o ON o.id=d.id WHERE d.done=1 AND d.lease_until<? AND o.id IS NULL LIMIT 100)').bind(seconds()-7*86400),
-  db.prepare("DELETE FROM provider_operations WHERE id IN (SELECT p.id FROM provider_operations p JOIN credit_operations o ON o.id=p.operation_id WHERE o.status IN ('complete','failed') AND p.state='saved' AND p.updated_at<? LIMIT 100)").bind(new Date(Date.now()-7*86400_000).toISOString())
+  db.prepare("DELETE FROM provider_operations WHERE id IN (SELECT p.id FROM provider_operations p JOIN credit_operations o ON o.id=p.operation_id WHERE o.status IN ('complete','failed') AND p.state='saved' AND p.updated_at<? LIMIT 100)").bind(new Date(Date.now()-7*86400_000).toISOString()),
+  staleResearchJobs(db)
  ]);
  // Recently deleted wines past 30 days: their photos join storage_deletions below.
  await expireDeletedWines(db,photoObjectKeys);
