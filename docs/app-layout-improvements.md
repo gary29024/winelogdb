@@ -205,6 +205,15 @@ are hidden looks like a journal that has lost wines.
 A disclosure rather than the modal sheet first sketched: the sheet buys focus
 management and a backdrop for a row of six inputs that do not need either.
 
+**One row (December 2026).** The first wine still started more than halfway down
+a phone. Filters, Select, the count and List/Grid now share one row, and the
+cellar's Add bottles sits on its own row of the same kind. What is narrowing the
+list, with Reset, takes a line below it only when there is something to show.
+Selecting several wines brings a bar of its own, and Select and List/Grid step
+aside until Done. Nothing in the Journal is set smaller than 12px (`.8rem` at the
+phone's 15px root); on a phone the score sits at the foot of the photo, because at
+that size it no longer fits beside the heart and the vintage.
+
 **The composition bar was deliberately not added here.** The journal loads one
 page at a time, so the only mix available on the client is the mix of the current
 page. A bar drawn from 36 wines under a heading reading "73 matching wines" would

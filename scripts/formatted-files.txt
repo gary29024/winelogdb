@@ -42,3 +42,5 @@ tests/unit/hiddenDetails.test.ts
 tests/unit/support/photoFiles.ts
 src/components/PageProblem.tsx
 tests/unit/pageProblem.test.tsx
+src/features/auth/SignOutCard.tsx
+tests/unit/signOutCard.test.tsx

@@ -51,7 +51,16 @@ export async function bootstrapAccount(){
  if(previous!==next?.id){generation++;forgetLoadedData();for(const key of Object.keys(sessionStorage))if(key.startsWith('winelog'))sessionStorage.removeItem(key)}
  account=next;localStorage.removeItem('session');if(next)sessionStorage.setItem('winelog-account',next.id);localStorage.setItem('winelog-account-id',next?.id??'');window.dispatchEvent(new Event(ACCOUNT_UPDATED));return next;
 }
-export async function logout(){await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin'});clearSession();localStorage.setItem('winelog-account-event',crypto.randomUUID());location.assign('/login')}
+/**
+ * Ends the sign-in here, or on every device. Throws, with nothing cleared here, when that didn't get through. A sign-in
+ * that has already ended can't say whose others to end, so everywhere needs a live one.
+ */
+export async function logout(everywhere=false){
+ const response=await fetch(everywhere?'/api/auth/logout-all':'/api/auth/logout',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>null);
+ if(everywhere&&response?.status===401)throw new Error('Your sign-in here has ended, but other devices may still be signed in. Sign in again, then sign out everywhere.');
+ if(!response?.ok)throw new Error(`Couldn’t reach your account, so ${everywhere?'your devices':'you'} may still be signed in. Please try again when you’re online.`);
+ clearSession();localStorage.setItem('winelog-account-event',crypto.randomUUID());location.assign('/login');
+}
 export function login(){location.assign('/api/auth/google/start')}
 type Quote={id:string;total:number;available:number;units:Array<{action:string;credits:number}>};
 export type QuotePrompt={quote:Quote;resolve:(confirmed:boolean)=>void};

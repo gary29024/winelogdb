@@ -5,13 +5,14 @@ import { usePageSection } from '../../components/usePageSection';
 import { PageHeader } from '../../components/PageHeader';
 import './settingsLayout.css';
 import '../../styles/settingsCards.css';
-import { bootstrapAccount,getAccount,logout,setFriendRequestCount } from '../../lib/auth/client';
+import { bootstrapAccount,getAccount,setFriendRequestCount } from '../../lib/auth/client';
 import { apiJson } from '../../lib/auth/api';
 import { setDefaultFriendShare,shareAllExistingWines } from '../wines/friendTags';
 import { requestTour } from '../onboarding/useTour';
 import { chapters,firstRun } from '../onboarding/steps';
 import { currentTourState } from '../onboarding/api';
 import { RecentlyDeleted } from '../wines/RecentlyDeleted';
+import { SignOutCard } from './SignOutCard';
 
 type Friend={id:string;display_name:string;handle?:string|null;defaultShare?:boolean;since?:string};
 type HandleCheck={state:'idle'|'checking'|'available'|'unavailable';message?:string};
@@ -126,8 +127,7 @@ export function AccountPage(){
       <div className="settings-row"><a className="button" href="/api/export/journal.csv" download>Journal spreadsheet</a><a className="button" href="/api/export/cellar.csv" download>Cellar spreadsheet</a></div>
      </div>
      <RecentlyDeleted/>
-     <div className="settings-card settings-split"><div><strong>Signed in</strong><span className="settings-hint">{account?.email}</span></div><button type="button" onClick={()=>void logout()}>Sign out</button></div>
-
+     <SignOutCard/>
     </section>
     <section hidden={section!=='friends'} aria-label="Friends settings">
      {resourceStatus(['friends','requests','code'])}

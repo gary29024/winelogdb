@@ -71,6 +71,18 @@ describe('account boundary',()=>{
   expect((await authenticate(req,env())).id).toBe('alice');database.sql.exec("UPDATE app_users SET status='suspended' WHERE id='alice'");
   await expect(authenticate(req,env())).rejects.toMatchObject({status:401});
  });
+ it('signs a person out on every device, and nobody else',async()=>{
+  for(const [token,user] of [['lost-phone','alice'],['laptop','alice'],['bob-phone','bob']])
+   database.sql.prepare('INSERT INTO auth_sessions VALUES(?,?,?)').run(await hash(token),user,seconds()+3600);
+  const signedIn=async(token:string)=>(await publicWorker.fetch(new Request('https://wine.example/api/me',{headers:{Cookie:`__Host-winelog=${token}`}}),env() as never,{} as ExecutionContext)).status===200;
+  const everywhere=(origin:string,token:string)=>publicWorker.fetch(new Request('https://wine.example/api/auth/logout-all',{method:'POST',headers:{Cookie:`__Host-winelog=${token}`,Origin:origin,'Content-Type':'application/json'},body:'{}'}),env() as never,{} as ExecutionContext);
+  expect((await everywhere('https://attacker.example','laptop')).status).toBe(403);
+  expect((await everywhere('https://wine.example','unknown')).status).toBe(401);
+  expect([await signedIn('lost-phone'),await signedIn('laptop')]).toEqual([true,true]);
+  const done=await everywhere('https://wine.example','laptop');
+  expect(done.status).toBe(200);expect(done.headers.get('Set-Cookie')).toContain('Max-Age=0');
+  expect([await signedIn('lost-phone'),await signedIn('laptop'),await signedIn('bob-phone')]).toEqual([false,false,true]);
+ });
  it('rejects cross-origin mutations',()=>{expect(()=>verifyOrigin(request('{}',{Origin:'https://attacker.example'}),env())).toThrow('origin')});
  it('does not bind an email match or an arbitrary signup to existing owner data',async()=>{
   // Anyone can sign up now, but a stranger using the owner's email becomes a new member, never the owner.

@@ -129,6 +129,17 @@ describe('surfaces that survive a dark theme',()=>{
     expect([...new Set(offenders)]).toEqual([]);
   });
 
+  it('puts no ink that swaps with the theme on a dark ground that does not',()=>{
+    // The score on a wine's photo, and the cross that closes a full-size one,
+    // were var(--paper) on a fixed dark pill: white by day, and dark on dark
+    // once the theme turned. --on-accent is the ink that stays white.
+    const offenders=sheets.flatMap(sheet=>rules(sheet.css)
+      .filter(rule=>/(?:^|;)\s*color\s*:\s*var\(--(?:paper|ink[\w-]*)\)/.test(rule.body))
+      .filter(rule=>[...rule.body.matchAll(surfaces)].some(match=>(luminance(match[1])??1)<0.05))
+      .map(rule=>`${sheet.name} ${rule.selector}`));
+    expect(offenders).toEqual([]);
+  });
+
   it('recognises a light colour when it sees one, in any notation',()=>{
     // The guard is only worth having if it can tell the two apart.
     for(const light of ['#f4f1ed','#fff','#ffffffee','rgb(255,255,255)','rgba(255,255,255,.96)',
