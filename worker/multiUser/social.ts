@@ -11,7 +11,7 @@ import { recordSharedResearchComplete,sharedResearchForReader } from '../../src/
 import { isDeepSearchComplete } from '../../src/lib/research/completeness';
 import { tastingStructureSchema,type TastingStructure } from '../../src/lib/wine/tastingStructure';
 import { hasSparklingDetails,sparklingDetailsSchema,type SparklingDetails } from '../../src/lib/wine/sparklingDetails';
-import { serveWineImageObject } from '../wineImageHandler';
+import { serveSharedWineImage } from '../wineImageHandler';
 import { sharedProducerId } from '../../src/lib/producers/sharedRef';
 
 // Explicit allowlist: never serialize the private WineRecord into a shared response.
@@ -192,8 +192,9 @@ const detachedImageContext:Pick<ExecutionContext,'waitUntil'>={
 /**
  * Shared photos deliberately reuse the owner's canonical R2 objects. Access is
  * checked against the shared wine first, then this route verifies that the
- * requested image belongs to that wine. The normal image helper then serves the
- * same original or permanent thumb/v1 derivative used by the owner.
+ * requested image belongs to that wine. The image helper then serves the same
+ * original or permanent thumb/v1 derivative used by the owner, without the
+ * place, time and camera details hidden inside the file.
  */
 export const SHARED_WINES_LIST_SQL=`WITH accessible(wine_id,owner_id,shared_at) AS (
  SELECT s.wine_id,s.owner_id,s.created_at FROM wine_shares s WHERE s.recipient_id=?
@@ -385,7 +386,7 @@ export async function socialRoute(request:Request,env:SocialEnv,member:Member,ct
     .bind(member.id,shared[2],shared[1],member.id,member.id).first<{owner_id:string;object_key:string|null}>();
    if(!image)throw new ApiError(404,'Shared wine not found');
    if(!image.object_key)throw new ApiError(404,'Photo not found');
-   return serveWineImageObject(request,env,image.owner_id,String(shared[2]),image.object_key,ctx??detachedImageContext);
+   return serveSharedWineImage(request,env,image.owner_id,String(shared[2]),image.object_key,ctx??detachedImageContext);
   }
   const wine=await canReadShared(env.DB,member.id,shared[1]);if(!wine)throw new ApiError(404,'Shared wine not found');
   const owner=String(wine.owner_id);

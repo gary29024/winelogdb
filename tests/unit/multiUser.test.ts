@@ -21,6 +21,8 @@ import { listJournalPage } from '../../src/lib/journal/list';
 import { sparklingDetailsSchema } from '../../src/lib/wine/sparklingDetails';
 import type { WineInput } from '../../src/lib/db/schema';
 import { thumbnailObjectKey } from '../../src/lib/r2/thumbnails';
+import { serveWineImage } from '../../worker/wineImageHandler';
+import { heic,phoneJpeg,plainJpeg,plainWebp,words } from './support/photoFiles';
 
 let database:ReturnType<typeof realD1>;
 const member=(id:string):Member=>({id,email:`${id}@example.com`,display_name:id,role:id==='owner'?'owner':'member',status:'active'});
@@ -676,36 +678,73 @@ describe('sharing boundaries',()=>{
   wines();
   database.sql.exec("INSERT INTO wine_shares(wine_id,owner_id,recipient_id) VALUES('w','alice','bob'); INSERT INTO wine_images(id,owner_id,wine_id,object_key,content_type,byte_size,width,height,upload_status,recognition_status,created_at) VALUES('img-1','alice','w','owners/alice/1.jpg','image/jpeg',8,10,10,'uploaded','complete','now')");
   const thumbKey=thumbnailObjectKey('owners/alice/1.jpg');
-  const get=vi.fn(async(key:string)=>key===thumbKey?{body:new Response('canonical-thumb').body!,httpMetadata:{contentType:'image/webp'}}:key==='owners/alice/1.jpg'?{body:new Response('original').body!,httpMetadata:{contentType:'image/jpeg'}}:null);
+  const get=vi.fn(async(key:string)=>key===thumbKey?{body:new Response(plainWebp('canonical-thumb')).body!,httpMetadata:{contentType:'image/webp'}}:key==='owners/alice/1.jpg'?{body:new Response(plainJpeg('original')).body!,httpMetadata:{contentType:'image/jpeg'}}:null);
   const put=vi.fn(async()=>({}));
   const e={...env(),WINE_IMAGES:{get,put,delete:vi.fn()} as unknown as R2Bucket};
   const response=await socialRoute(new Request('https://wine.example/api/shared/wines/w/photos/img-1?variant=thumbnail'),e,member('bob'),{waitUntil:vi.fn()});
   expect(response?.status).toBe(200);
+  expect(words(await response!.arrayBuffer())).toContain('canonical-thumb');
   expect(get).toHaveBeenCalledWith(thumbKey);
   expect(get.mock.calls.some(([key])=>String(key).startsWith('shared/'))).toBe(false);
   expect(put).not.toHaveBeenCalled();
   expect(database.sql.prepare("SELECT count(*) AS n FROM shared_photos").get()!.n).toBe(0);
  });
 
- it('serves the canonical original to a friend when full size is requested',async()=>{
+ /** Alice's photo on a wine she shared with Bob, asked for by each of them. */
+ function sharedPhoto(original:Uint8Array,contentType:string,thumbnail?:Uint8Array){
   wines();
-  database.sql.exec("INSERT INTO wine_shares(wine_id,owner_id,recipient_id) VALUES('w','alice','bob'); INSERT INTO wine_images(id,owner_id,wine_id,object_key,content_type,byte_size,width,height,upload_status,recognition_status,created_at) VALUES('img-original','alice','w','owners/alice/original.jpg','image/jpeg',8,10,10,'uploaded','complete','now')");
-  const get=vi.fn(async(key:string)=>key==='owners/alice/original.jpg'?{body:new Response('original').body!,httpMetadata:{contentType:'image/jpeg'}}:null);
-  const response=await socialRoute(new Request('https://wine.example/api/shared/wines/w/photos/img-original'),{...env(),WINE_IMAGES:{get,put:vi.fn(),delete:vi.fn()} as unknown as R2Bucket},member('bob'),{waitUntil:vi.fn()});
-  expect(response?.status).toBe(200);
-  expect(get).toHaveBeenCalledWith('owners/alice/original.jpg');
+  database.sql.exec("INSERT INTO wine_shares(wine_id,owner_id,recipient_id) VALUES('w','alice','bob'); INSERT INTO wine_images(id,owner_id,wine_id,object_key,content_type,byte_size,width,height,upload_status,recognition_status,created_at) VALUES('img','alice','w','owners/alice/original','image/jpeg',8,10,10,'uploaded','complete','now')");
+  const get=vi.fn(async(key:string)=>key==='owners/alice/original'?{body:new Response(original).body!,httpMetadata:{contentType}}:thumbnail&&key===thumbnailObjectKey('owners/alice/original')?{body:new Response(thumbnail).body!,httpMetadata:{contentType:'image/webp'}}:null);
+  const e={...env(),WINE_IMAGES:{get,put:vi.fn(),delete:vi.fn()} as unknown as R2Bucket},ctx={waitUntil:vi.fn()};
+  return {
+   get,
+   friend:async(variant='')=>(await socialRoute(new Request(`https://wine.example/api/shared/wines/w/photos/img${variant}`),e,member('bob'),ctx))!,
+   owner:()=>serveWineImage(new Request('https://wine.example/api/images/img'),e,'alice','img',ctx),
+  };
+ }
+
+ it('serves the canonical original to a friend without its place, which only the owner gets',async()=>{
+  const original=phoneJpeg('full size'),{get,friend,owner}=sharedPhoto(original,'image/jpeg');
+  const response=await friend();
+  expect(response.status).toBe(200);
+  expect(response.headers.get('content-type')).toBe('image/jpeg');
+  expect(response.headers.get('cache-control')).toBe('private, max-age=86400, immutable');
+  expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(plainJpeg('full size'));
+  expect(get).toHaveBeenCalledWith('owners/alice/original');
   expect(get.mock.calls.some(([key])=>String(key).startsWith('shared/'))).toBe(false);
+  expect(new Uint8Array(await (await owner()).arrayBuffer())).toEqual(original);
+ });
+
+ it('also cleans an original that stands in for a thumbnail that could not be made',async()=>{
+  const {friend}=sharedPhoto(phoneJpeg('stand-in'),'image/jpeg');
+  const response=await friend('?variant=thumbnail');
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(plainJpeg('stand-in'));
+  expect(response.headers.get('cache-control')).toBe('private, max-age=300');
+ });
+
+ it('sends the thumbnail of a photo it cannot clean',async()=>{
+  const response=await sharedPhoto(heic(),'image/heic',plainWebp('small')).friend();
+  expect(response.status).toBe(200);
+  expect(response.headers.get('content-type')).toBe('image/webp');
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(plainWebp('small'));
+ });
+
+ it.each(['','?variant=thumbnail'])('never sends an uncleaned photo when no thumbnail can stand in (%s)',async variant=>{
+  const response=await sharedPhoto(heic(),'image/heic').friend(variant);
+  expect(response.status).toBe(415);
+  expect(await response.text()).toBe('{"error":"This photo cannot be shown"}');
  });
 
  it.each(['friendship','share','owner','photo'])('rechecks %s access before a cached shared thumbnail',async revoke=>{
   wines();
   database.sql.exec("INSERT INTO wine_shares(wine_id,owner_id,recipient_id) VALUES('w','alice','bob'); INSERT INTO wine_images(id,owner_id,wine_id,object_key,content_type,byte_size,width,height,upload_status,created_at) VALUES('cached','alice','w','owners/alice/cached.jpg','image/jpeg',8,10,10,'uploaded','now')");
-  const match=vi.fn(async()=>new Response('cached-thumb')),get=vi.fn();
+  const match=vi.fn(async()=>new Response(plainWebp('cached-thumb'))),get=vi.fn();
   vi.stubGlobal('caches',{default:{match}});
   try{
    const e={...env(),WINE_IMAGES:{get} as unknown as R2Bucket},request=()=>socialRoute(new Request('https://wine.example/api/shared/wines/w/photos/cached?variant=thumbnail'),e,member('bob'));
    const before=database.counts().reads;
-   expect(await (await request())!.text()).toBe('cached-thumb');
+   expect(await (await request())!.text()).toContain('cached-thumb');
    expect(database.counts().reads-before).toBe(1);expect(get).not.toHaveBeenCalled();
    database.sql.exec(revoke==='friendship'?"DELETE FROM friendships WHERE user_id='bob' AND friend_id='alice'":revoke==='share'?"DELETE FROM wine_shares WHERE wine_id='w'":revoke==='owner'?"UPDATE app_users SET status='suspended' WHERE id='alice'":"DELETE FROM wine_images WHERE id='cached'");
    await expect(request()).rejects.toMatchObject({status:404});expect(match).toHaveBeenCalledTimes(1);expect(get).not.toHaveBeenCalled();
@@ -715,9 +754,9 @@ describe('sharing boundaries',()=>{
  it('authorizes inherited tasting photos in one query and revokes the grant immediately',async()=>{
   wines();
   database.sql.exec("INSERT INTO tastings(id,owner_id,name,created_at,updated_at) VALUES('t-inherited','alice','Tasting','now','now'); INSERT INTO wine_experiences(id,owner_id,wine_id,tasting_id,created_at,updated_at) VALUES('e-inherited','alice','w','t-inherited','now','now'); INSERT INTO tasting_shares(tasting_id,owner_id,recipient_id) VALUES('t-inherited','alice','bob'); INSERT INTO wine_images(id,owner_id,wine_id,object_key,content_type,byte_size,width,height,upload_status,created_at) VALUES('inherited','alice','w','owners/alice/inherited.jpg','image/jpeg',8,10,10,'uploaded','now')");
-  const get=vi.fn(async()=>({body:new Response('photo').body!,httpMetadata:{contentType:'image/jpeg'}})),e={...env(),WINE_IMAGES:{get} as unknown as R2Bucket};
+  const get=vi.fn(async()=>({body:new Response(plainJpeg('photo')).body!,httpMetadata:{contentType:'image/jpeg'}})),e={...env(),WINE_IMAGES:{get} as unknown as R2Bucket};
   const request=()=>socialRoute(new Request('https://wine.example/api/shared/wines/w/photos/inherited'),e,member('bob'));
-  const before=database.counts().reads;expect(await (await request())!.text()).toBe('photo');expect(database.counts().reads-before).toBe(1);
+  const before=database.counts().reads;expect(await (await request())!.text()).toContain('photo');expect(database.counts().reads-before).toBe(1);
   database.sql.exec("DELETE FROM tasting_shares WHERE tasting_id='t-inherited'");
   await expect(request()).rejects.toMatchObject({status:404});expect(get).toHaveBeenCalledTimes(1);
  });

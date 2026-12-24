@@ -100,8 +100,13 @@ canonical image object; journal cards use the same permanent
 `thumb/v1/<original-object-key>.webp` derivative used by the owner's own cards.
 Sharing therefore adds no per-photo R2 storage, regardless of recipient count.
 The route also verifies that the requested image belongs to the shared wine, so
-knowing another image id from the same owner is not sufficient. Full-size delivery
-is the same uploaded file, so embedded EXIF or other metadata may be present.
+knowing another image id from the same owner is not sufficient. A friend receives
+the same picture without the details hidden inside the file: EXIF (place, time,
+camera), XMP, comments, and anything a phone stores after the picture, such as a
+motion photo's film, are removed as the photo is sent, and only its colours and
+direction are kept (`src/lib/images/hiddenDetails.ts`). The stored original is not
+changed, and its owner still gets it whole. A file that cannot be cleaned this way,
+such as HEIC, is replaced by its thumbnail and is never sent as it is.
 Unrelated group-source photos are never included merely because a wine is shared.
 Reads remain authorization-checked.
 

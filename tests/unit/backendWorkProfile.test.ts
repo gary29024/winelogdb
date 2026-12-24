@@ -1,5 +1,6 @@
 import { expect,it,vi } from 'vitest';
 import { realD1 } from './support/realD1';
+import { plainJpeg } from './support/photoFiles';
 import { listJournalPage } from '../../src/lib/journal/list';
 import { buildResearchTargets,loadResearchCache } from '../../src/lib/research/cache';
 import { semanticWineIds,warmSemanticWineIndex } from '../../src/lib/journal/semanticSearch';
@@ -39,7 +40,7 @@ it('profiles common reads, cached navigation, recognition and competing dispatch
   await measure('semanticCached',()=>semanticWineIds(env,'owner','floral elegant Burgundy'));
   await measure('semanticWarmClean',()=>warmSemanticWineIndex(env,'viewer'));
   metrics.cachedAiCalls=ai.mock.calls.length;
-  const get=vi.fn(async()=>({body:new ReadableStream({start(c){c.enqueue(new Uint8Array([1]));c.close()}}),httpMetadata:{contentType:'image/jpeg'}}));
+  const get=vi.fn(async()=>({body:new ReadableStream({start(c){c.enqueue(plainJpeg('photo'));c.close()}}),httpMetadata:{contentType:'image/jpeg'}}));
   await measure('sharedPhoto',async()=>{
    const response=await socialRoute(new Request('https://wine.example/api/shared/wines/w0/photos/photo'),{DB:d.db,AUTH_SECRET:'secret',APP_URL:'https://wine.example',WINE_IMAGES:{get} as unknown as R2Bucket},{id:'viewer',email:'v@example.com',display_name:'Viewer',role:'member',status:'active'});
    expect(response?.status).toBe(200);await response!.arrayBuffer();
