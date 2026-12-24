@@ -4,6 +4,7 @@ import { buildResearchTargets, upsertResearchCache } from '../../src/lib/researc
 import { producerEntry } from '../unit/support/researchFixture';
 import { blank } from '../unit/support/wineSaveFixture';
 import { thumbnailObjectKey } from '../../src/lib/r2/thumbnails';
+import { phoneJpeg } from '../unit/support/photoFiles';
 
 test('owner-to-member sharing through browser, Worker, D1 and R2', async ({ browser }) => {
   const stack = await startStack();
@@ -20,7 +21,8 @@ test('owner-to-member sharing through browser, Worker, D1 and R2', async ({ brow
     expect((await api(member.page, `/api/friends/requests/${incoming[0].id}/accept`, 'POST', {})).status).toBe(200);
 
     const page = owner.page;
-    await page.goto(`${stack.origin}/wines/new`);
+    const opened = await page.goto(`${stack.origin}/wines/new`);
+    expect(opened!.headers()['content-security-policy']).toContain("script-src 'self';");
     await page.getByRole('textbox', { name: 'Producer *', exact: true }).fill('Domaine Dujac');
     await page.getByRole('textbox', { name: 'Wine name *', exact: true }).fill('Clos de la Roche typo');
     await page.getByRole('spinbutton', { name: 'Vintage', exact: true }).fill('2019');
@@ -51,9 +53,16 @@ test('owner-to-member sharing through browser, Worker, D1 and R2', async ({ brow
     await expect(page).toHaveURL(`${stack.origin}/wines/${wineId}`);
     expect(await stack.db.prepare('SELECT wine_name FROM wines WHERE id=?').bind(wineId).first('wine_name')).toBe('Clos de la Roche');
     console.log('Checkpoint: owner save and correction persisted');
-    // Same synthetic canvas technique as the existing recognition browser test.
-    const png = await page.evaluate(() => { const canvas = document.createElement('canvas'); canvas.width = 600; canvas.height = 800; const ctx = canvas.getContext('2d')!; ctx.fillStyle = 'white'; ctx.fillRect(0, 0, 600, 800); ctx.fillStyle = 'black'; ctx.fillText('Journey label', 40, 100); return canvas.toDataURL('image/png').split(',')[1]; });
-    await uploadPhoto(page, wineId, png);
+    // The vineyard map starts a background worker, which the page rules must allow.
+    await page.getByRole('button', { name: 'View village map' }).click();
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Village view', exact: true })).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    // Same synthetic canvas technique as the existing recognition browser test,
+    // with the place and phone a camera would have written into the file.
+    const drawn = await page.evaluate(() => { const canvas = document.createElement('canvas'); canvas.width = 600; canvas.height = 800; const ctx = canvas.getContext('2d')!; ctx.fillStyle = 'white'; ctx.fillRect(0, 0, 600, 800); ctx.fillStyle = 'black'; ctx.fillText('Journey label', 40, 100); return canvas.toDataURL('image/jpeg').split(',')[1]; });
+    const label = withPhoneDetails(Buffer.from(drawn, 'base64'));
+    await uploadPhoto(page, wineId, label);
     const photo = await stack.db.prepare('SELECT id,object_key FROM wine_images WHERE wine_id=?').bind(wineId).first<{id:string;object_key:string}>();
     expect(photo).toBeTruthy();
     expect(await stack.bucket.head(photo!.object_key)).toBeTruthy();
@@ -63,7 +72,7 @@ test('owner-to-member sharing through browser, Worker, D1 and R2', async ({ brow
     const decoy = await api(page, '/api/wines', 'POST', { producer: 'Other estate', wineName: 'Unshared bottle' });
     expect(decoy.status).toBe(201);
     await page.goto(`${stack.origin}/wines/${decoy.body.id}`);
-    await uploadPhoto(page, decoy.body.id, png);
+    await uploadPhoto(page, decoy.body.id, label);
     const otherPhotoId = await stack.db.prepare('SELECT id FROM wine_images WHERE wine_id=?').bind(decoy.body.id).first('id');
     await page.goto(`${stack.origin}/wines/${wineId}`);
 
@@ -92,9 +101,13 @@ test('owner-to-member sharing through browser, Worker, D1 and R2', async ({ brow
     expect((await api(member.page, '/api/journal')).body.items.find((item: {id:string}) => item.id === wineId)).toMatchObject({ shared: true, rating: null, venue: null, tastingDate: '2026-09-01' });
 
     const imagePath = `/api/shared/wines/${wineId}/photos/${photo!.id}`;
+    // The friend gets the picture the owner drew. Where it was taken, and with
+    // which phone, stays in the owner's own file.
     const original = await image(member.page, imagePath);
     expect(original.status).toBe(200);
-    expect(original.bytes).toBe((await stack.bucket.head(photo!.object_key))!.size);
+    expect(original.type).toBe('image/jpeg');
+    expect(original.bytes).toBe(drawn);
+    expect((await image(page, `/api/images/${photo!.id}`)).bytes).toBe(label.toString('base64'));
     const thumbnail = await image(member.page, imagePath + '?variant=thumbnail');
     expect(thumbnail.status).toBe(200);
     expect(thumbnail.type).toBe('image/webp');
@@ -232,16 +245,24 @@ test('owner-to-member sharing through browser, Worker, D1 and R2', async ({ brow
     await expect(page.locator('.offline-bar')).toHaveCount(0);
     console.log('Checkpoint: app and Journal open offline from the saved copies');
     expect(stack.unexpectedOutbound).toEqual([]);
+    expect(stack.refusedByPageRules).toEqual([]);
     passed = true;
   } finally { await stack.close({ preserve: !passed }); }
 });
 
 async function image(page: Page, path: string) {
-  return page.evaluate(async path => { const response = await fetch(path); return { status: response.status, bytes: (await response.arrayBuffer()).byteLength, cache: response.headers.get('cache-control'), type: response.headers.get('content-type') }; }, path);
+  return page.evaluate(async path => { const response = await fetch(path); return { status: response.status, bytes: btoa(Array.from(new Uint8Array(await response.arrayBuffer()), byte => String.fromCharCode(byte)).join('')), cache: response.headers.get('cache-control'), type: response.headers.get('content-type') }; }, path);
 }
 
-async function uploadPhoto(page: Page, wineId: string, png: string) {
+/** The EXIF block of a phone's photo, put into another JPEG right after its first two bytes, where cameras write it. */
+function withPhoneDetails(jpeg: Buffer) {
+  const phone = Buffer.from(phoneJpeg('unused'));
+  const exif = phone.subarray(2, 4 + phone.readUInt16BE(4));
+  return Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]);
+}
+
+async function uploadPhoto(page: Page, wineId: string, photo: Buffer) {
   const uploaded = page.waitForResponse(response => response.url().endsWith(`/api/wines/${wineId}/images`) && response.request().method() === 'POST');
-  await page.locator('input[type=file]').setInputFiles({ name: 'label.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  await page.locator('input[type=file]').setInputFiles({ name: 'label.jpg', mimeType: 'image/jpeg', buffer: photo });
   expect((await uploaded).ok()).toBe(true);
 }

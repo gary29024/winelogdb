@@ -48,6 +48,8 @@ export async function startStack() {
   const codes = new Map<string, { name: string; nonce: string; challenge: string }>();
   const providerCalls: Array<{ kind: string; texts?: string[] }> = [];
   const unexpectedOutbound: string[] = [];
+  // Miniflare sends the built app with the page rules of public/_headers, as Cloudflare does.
+  const refusedByPageRules: string[] = [];
   let origin = '';
   const options = {
     name: 'journey', modules: true, scriptPath: bundle, compatibilityDate: production.compatibility_date,
@@ -107,6 +109,7 @@ export async function startStack() {
     async function signIn(browser: Browser, name: string) {
       const context = await browser.newContext();
       await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort('blockedbyclient'));
+      context.on('console', message => { if (/Content Security Policy/i.test(message.text())) refusedByPageRules.push(message.text()); });
       const page = await context.newPage();
       // Sign-up is open: a new Google account joins as a member while the limit has room.
       await page.goto(`${origin}/login`);
@@ -138,7 +141,7 @@ export async function startStack() {
       if (dirname(target) !== parent || !basename(target).startsWith('run-')) throw new Error(`Unsafe stack cleanup target: ${target}`);
       await rm(target, { recursive: true, force: true, maxRetries: 3 });
     }
-    return { origin, directory, db, bucket, providerCalls, unexpectedOutbound, signIn, close };
+    return { origin, directory, db, bucket, providerCalls, unexpectedOutbound, refusedByPageRules, signIn, close };
   } catch (error) { await mf.dispose(); throw error; }
 }
 

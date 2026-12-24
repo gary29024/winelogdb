@@ -108,7 +108,8 @@ function choosePaths(paths) {
     }
     if (/\.css$/.test(path) || path.startsWith('src/components/') || path.startsWith('src/lib/ui/') ||
       path === 'index.html' || path.startsWith('public/') || /^src\/(App|main)\./.test(path)) webkit = true;
-    if (path === 'scripts/worker-runtime-smoke.mjs') platform = true;
+    // The page rules are tested by the sharing journey, which runs the built app under them.
+    if (path === 'scripts/worker-runtime-smoke.mjs' || path === 'public/_headers') platform = true;
     if (!/^(src|worker|tests|scripts|public)\//.test(path) && path !== 'index.html') {
       return full(`unclassified file: ${path}`, layout);
     }
