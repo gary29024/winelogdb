@@ -86,9 +86,8 @@ describe('Journal result navigation',()=>{
     });
     const page=await render('/journal?query=Austria',fetcher);
     expect(page.querySelector('.journal-result-count')?.textContent).toContain('73 matching wines');
-    // Reset sits with the filters now, not among the list-and-grid controls,
-    // which were about layout rather than about what is being shown.
-    expect(page.querySelector('.journal-filter-bar .journal-filter-reset')).not.toBeNull();
+    // Reset sits with what is narrowing the list, not among the controls.
+    expect(page.querySelector('.journal-filter-chips .journal-filter-reset')).not.toBeNull();
     const input=page.querySelector('[aria-label="Journal page number"]') as HTMLInputElement;
     await act(async()=>{const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value')!.set!;setter.call(input,'3');input.dispatchEvent(new Event('input',{bubbles:true}))});
     await act(async()=>{page.querySelector('.journal-page-picker')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))});
@@ -126,6 +125,9 @@ describe('Journal result navigation',()=>{
     expect(page.querySelector('img.journal-wine-thumb')).toBe(loadedImage);
     expect(page.querySelector('.journal-select-mark')).toBe(selectionMark);
     expect(selectionMark.style.display).toBe('grid');
+    // The selection has a bar of its own; Select and the layout step aside until Done.
+    expect(page.querySelector('.journal-selection-bar')?.textContent).toContain('0 selected');
+    expect(page.querySelector('.journal-select-toggle,.journal-view-toggle')).toBeNull();
     expect(imageCalls()).toBe(1);
   });
 });

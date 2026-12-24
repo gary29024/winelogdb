@@ -98,6 +98,7 @@ export function CellarScope(){
           Filters{narrowingCount>0&&<b>{narrowingCount}</b>}<span className="journal-filter-chevron" aria-hidden="true"/>
         </button>
         <span className="journal-result-count" aria-live="polite">{loading&&!items.length?'Opening the cellar…':`${total} wine${total===1?'':'s'} · ${bottles} bottle${bottles===1?'':'s'}`}</span>
+        <button type="button" className="primary cellar-add-trigger" onClick={()=>setAdding(true)}>Add bottles</button>
       </div>
       <div className="filter-pills" id="cellar-filter-fields" hidden={!filtersOpen}>
         <label>Country<input value={params.get('country')??''} onChange={event=>update('country',event.target.value)} placeholder="Country"/></label>
@@ -107,10 +108,6 @@ export function CellarScope(){
         <label>Sort<select value={params.get('sort')??'vintage'} onChange={event=>update('sort',event.target.value)}>{SORTS.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
       </div>
     </form>
-
-    <div className="journal-viewbar cellar-viewbar">
-      <button type="button" className="primary cellar-add-trigger" onClick={()=>setAdding(true)}>Add bottles</button>
-    </div>
 
     {error&&<p className="journal-page-error" role="alert">{error}</p>}
 

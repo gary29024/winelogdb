@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router-dom';
+import { Link,useSearchParams } from 'react-router-dom';
 // The tabs carry .journal-scope-tabs, so they own the sheet that styles it.
 // favorites.css reached them only through the Journal, which left the tabs
 // unstyled - no pill, no active scope - for anyone landing on the cellar
@@ -36,5 +36,19 @@ export function JournalScopeTabs({scope}:{scope:JournalScope}){
       onPointerDown={warm(value)} onFocus={warm(value)} onClick={()=>select(value)}>{label}</button>;
   return <div className="journal-scope-tabs" data-tour="journal-scopes" role="tablist" aria-label="Journal scope">
     {tab('tasted','Tasted')}{tab('cellar','In cellar')}{tab('favorites','\u2665 Favorites')}
+  </div>;
+}
+
+/**
+ * The scopes, and the way to the tastings list. That list has no other way in
+ * from the Journal: it is reachable only from a tasting's own page, which itself
+ * needs one to be open, and the mobile nav is full at five tabs. A tasting is a
+ * grouping of journal wines, so the journal is where it belongs - beside the
+ * tablist rather than inside it, which may only contain tabs.
+ */
+export function JournalScopeRow({scope}:{scope:JournalScope}){
+  return <div className="journal-scope-row">
+    <JournalScopeTabs scope={scope}/>
+    <Link className="journal-tastings-link" to="/tastings" aria-label="Browse your tastings">Tastings <span aria-hidden="true">›</span></Link>
   </div>;
 }

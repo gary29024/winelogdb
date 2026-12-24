@@ -134,6 +134,13 @@ describe('clearing the journal filters',()=>{
     expect(reset()).toBeUndefined();
   });
 
+  it('leaves the Favorites tab and a later page to their own controls',async()=>{
+    // Neither is a filter, and a lone Reset took a line of the page for itself.
+    await openJournal('/journal?favorite=1&offset=36',72);
+    expect(reset()).toBeUndefined();
+    expect(host!.querySelector('.journal-result-count')!.textContent).toBe('72 wines');
+  });
+
   it('puts the journal back to its default in one press',async()=>{
     // Filters accumulate and are restored on the way back from a wine, so
     // without this the only way to a plain journal was editing the URL.

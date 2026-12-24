@@ -132,6 +132,24 @@ for(const role of ['owner','member'] as const){
   test('Journal filters and scan sheet fit the phone',async({page},info)=>{
    await page.goto('/journal');
    await expect(page.locator('.journal-card')).toHaveCount(1);
+   // Filters, Select, the count and List/Grid share one line, so the first wine starts in the top half.
+   const lines=await page.locator('.journal-filter-bar>*').evaluateAll(items=>items.map(item=>{const box=item.getBoundingClientRect();return box.top+box.height/2}));
+   expect(lines).toHaveLength(4);
+   expect(Math.max(...lines)-Math.min(...lines)).toBeLessThan(2);
+   const firstWine=await page.locator('.journal-card').boundingBox();
+   expect(firstWine!.y).toBeLessThan(page.viewportSize()!.height*.6);
+   // No text under 12px. The research mark beside the vintage is a sign, not text.
+   const small=await page.locator('.journal-page').evaluate(root=>{
+    const found:string[]=[],texts=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+    while(texts.nextNode()){
+     const element=texts.currentNode.parentElement!;
+     if(!texts.currentNode.textContent!.trim()||!element.getClientRects().length||element.closest('.journal-research-mark'))continue;
+     const size=parseFloat(getComputedStyle(element).fontSize);
+     if(size<12)found.push(`${element.className||element.tagName} ${size}px`);
+    }
+    return found;
+   });
+   expect(small).toEqual([]);
    await page.getByRole('button',{name:'Filters',exact:true}).click();
    await expect(page.getByLabel('Drinking month')).toBeVisible();
    expect(await page.locator('.filter-pills').evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);

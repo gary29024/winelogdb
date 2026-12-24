@@ -11,7 +11,7 @@ import { batchUpdateJournalExperience,listWines,setWineFavorite,type JournalWine
 import { setLoaded,useLoad } from '../../lib/query/client';
 import { WineImage } from './WineImage';
 import { JournalSearchInput } from './JournalSearchInput';
-import { JournalScopeTabs } from './JournalScopeTabs';
+import { JournalScopeRow } from './JournalScopeTabs';
 import { ShareStorySheet } from '../share/ShareStorySheet';
 import type { StoryCard } from '../share/renderStoryCollage';
 import './journalMonths.css';
@@ -46,11 +46,11 @@ const savedJournalFilters=()=>{
 };
 const forgetJournalFilters=()=>{try{window.sessionStorage.removeItem(accountStorageKey(JOURNAL_FILTER_KEY))}catch{}};
 /**
- * Which query parameters count as filters for the reset control. The view mode
- * is a display preference rather than a filter, and offset only exists because
- * a filter put you on a later page, so it goes with them.
+ * Which query parameters bring up the reset control. The view mode is a display
+ * preference rather than a filter; the Favorites tab and the page you are on
+ * have controls of their own, and a reset clears them along with these.
  */
-const FILTER_KEYS=['query','month','tasting','country','style','rating','research','sort','favorite','offset'] as const;
+const FILTER_KEYS=['query','month','tasting','country','style','rating','research','sort'] as const;
 /**
  * The controls that actually narrow the list, which is not the same set as the
  * things a reset clears: sort, favourite and offset change what you are looking
@@ -332,37 +332,32 @@ export function LibraryPage(){
     {favoriteOnly
       ?<PageIntro title="Favorites" description="The bottles you loved most, all in one place."/>
       :<PageIntro title="Journal" description="Search by bottle, place or tasting and keep every drinking experience together."/>}
-    {/* The tastings list has no way in from anywhere else: it is reachable only
-        from a tasting's own page, which itself needs one to be open, and the
-        mobile nav is full at five tabs. A tasting is a grouping of journal
-        wines, so the journal is where it belongs - and it shares this row
-        rather than sitting inside the tablist, which may only contain tabs. */}
-    <div className="journal-scope-row">
-      <JournalScopeTabs scope={favoriteOnly?'favorites':'tasted'}/>
-      <Link className="journal-tastings-link" to="/tastings">Browse your tastings <span aria-hidden="true">›</span></Link>
-    </div>
-    {/* Search is the control used every visit, so it stays out; the other six
-        were two dense rows of furniture above the first wine on a phone. They
-        stay mounted rather than unmounted so a half-typed filter survives being
-        folded away. */}
+    <JournalScopeRow scope={favoriteOnly?'favorites':'tasted'}/>
+    {/* Search is the control used every visit, so it stays out; the filters fold
+        away and share one row with Select and the layout, so the first wine
+        starts higher on a phone. They stay mounted rather than unmounted so a
+        half-typed filter survives being folded away. */}
     <form className="filters journal-filters" data-tour="journal-filters" onSubmit={e=>e.preventDefault()}><JournalSearchInput value={params.get('query')??''} resetSeq={searchResetSeq}/>
      <div className="journal-filter-bar">
       <button type="button" className="journal-filter-toggle" aria-expanded={filtersOpen} aria-controls="journal-filter-fields" onClick={()=>setFiltersOpen(open=>!open)}>
        Filters{narrowingCount>0&&<b>{narrowingCount}</b>}<span className="journal-filter-chevron" aria-hidden="true"/>
       </button>
-      {NARROWING_KEYS.filter(key=>Boolean(params.get(key))).map(key=><button type="button" className="quiet journal-filter-chip" key={key} aria-label={`Remove ${key} filter: ${params.get(key)}`} onClick={()=>update(key,'')}>{key==='rating'?'Score: ':key==='month'?'Month: ':''}{key==='research'?RESEARCH_LABELS[params.get(key)??'']??params.get(key):params.get(key)} <span aria-hidden="true">×</span></button>)}
-      {filtersApplied&&<button type="button" className="journal-filter-reset" onClick={resetFilters}>Reset filters</button>}
+      {!selecting&&<button type="button" className="journal-select-toggle" data-tour="journal-select" onClick={()=>{setSelecting(true);setBatchNotice('')}} disabled={!data.some(wine=>!wine.shared)}>Select</button>}
       {/* The count reads against the controls that change it, so it sits on
-          their row rather than on a line of its own above the wines. */}
-      <span className="journal-result-count" aria-live="polite">{loading&&data.length?'Updating results…':!loading&&(filtersApplied||total>0)?resultLabel:''}</span>
+          their row rather than on a line of its own above the wines. A phone
+          leaves out "matching": the filters are named just below. */}
+      <span className="journal-result-count" aria-live="polite">{loading&&data.length?'Updating…':!loading&&(filtersApplied||total>0)?<>{total}{filtersApplied&&<span className="journal-count-matching"> matching</span>} wine{total===1?'':'s'}</>:''}</span>
+      {!selecting&&<div className="journal-view-toggle" role="group" aria-label="Journal layout"><button type="button" className={view==='list'?'active':''} aria-pressed={view==='list'} onClick={()=>setView('list')}>List</button><button type="button" className={view==='grid'?'active':''} aria-pressed={view==='grid'} onClick={()=>setView('grid')}>Grid</button></div>}
+      {filtersApplied&&<div className="journal-filter-chips">{NARROWING_KEYS.filter(key=>Boolean(params.get(key))).map(key=><button type="button" className="journal-filter-chip" key={key} aria-label={`Remove ${key} filter: ${params.get(key)}`} onClick={()=>update(key,'')}>{key==='rating'?'Score: ':key==='month'?'Month: ':''}{key==='research'?RESEARCH_LABELS[params.get(key)??'']??params.get(key):params.get(key)} <span aria-hidden="true">×</span></button>)}
+       <button type="button" className="journal-filter-reset" onClick={resetFilters}>Reset filters</button></div>}
      </div>
      <div className="filter-pills" id="journal-filter-fields" hidden={!filtersOpen}><label className="filter-month">Month<input type="month" aria-label="Drinking month" value={params.get('month')??''} onChange={e=>update('month',e.target.value)}/></label><label>Tasting<input value={params.get('tasting')??''} onChange={e=>update('tasting',e.target.value)} placeholder="Tasting / event"/></label><label>Country<input value={params.get('country')??''} onChange={e=>update('country',e.target.value)} placeholder="Country"/></label><label>Style<select value={params.get('style')??''} onChange={e=>update('style',e.target.value)}><option value="">Style</option>{['red','white','rose','sparkling','dessert','fortified','orange'].map(x=><option key={x}>{x}</option>)}</select></label><label>Score<input type="number" min="0" max="100" value={params.get('rating')??''} onChange={e=>update('rating',e.target.value)} placeholder="Score"/></label><label>Deep Search<select value={params.get('research')??''} onChange={e=>update('research',e.target.value)}><option value="">Any</option><option value="complete">Researched</option><option value="incomplete">Not researched</option></select></label><label>Sort<select value={sort} onChange={e=>update('sort',e.target.value)}><option value="newest">Newest drinking date</option><option value="oldest">Oldest drinking date</option><option value="rating">Rating</option><option value="producer">Producer</option><option value="vintage">Vintage</option></select></label></div></form>
     {attachTo&&<p className="journal-attach-banner" role="status">Pick the wines that were poured at <strong>{attachName||'this tasting'}</strong>, then tap Add. Filters and search still work, and the wines themselves are not changed — only which evening they belong to.</p>}
     {batchNotice&&<p className="journal-batch-notice" role="status">{batchNotice}</p>}
     {batchError&&!batchOpen&&<p className="journal-page-error" role="alert">{batchError}</p>}
-    <div className={`journal-viewbar${selecting?' selecting':''}`}>{selecting&&<span>{`${selectedIds.size} selected`}</span>}{selecting?<div className="journal-selection-actions"><button type="button" onClick={selectAllOnPage} disabled={!data.length}>Select all on page</button><button type="button" onClick={()=>setSelectedIds(new Set())} disabled={!selectedIds.size}>Clear</button>{attachTo
+    {selecting&&<div className="journal-selection-bar"><span>{`${selectedIds.size} selected`}</span><div className="journal-selection-actions"><button type="button" onClick={selectAllOnPage} disabled={!data.length}>Select all on page</button><button type="button" onClick={()=>setSelectedIds(new Set())} disabled={!selectedIds.size}>Clear</button>{attachTo
       ?<button type="button" className="primary" onClick={()=>void submitAttach()} disabled={!selectedIds.size||batchBusy}>{batchBusy?'Adding…':`Add ${selectedIds.size} to ${attachName||'tasting'}`}</button>
-      :<><button type="button" onClick={()=>void openFriendTagging()} disabled={!selectedIds.size}>Tag friends</button><button type="button" onClick={openStoryCard} disabled={!selectedIds.size}>Share</button><button ref={batchTrigger} type="button" className="primary" onClick={openBatchEditor} disabled={!selectedIds.size}>Edit event / venue</button></>}<button type="button" onClick={attachTo?leaveAttachMode:stopSelecting} className="quiet">Done</button></div>:<div className="journal-view-actions"><button type="button" className="journal-select-toggle" data-tour="journal-select" onClick={()=>{setSelecting(true);setBatchNotice('')}} disabled={!data.some(wine=>!wine.shared)}>Select</button><div className="journal-view-toggle" role="group" aria-label="Journal layout"><button type="button" className={view==='list'?'active':''} aria-pressed={view==='list'} onClick={()=>setView('list')}>List</button><button type="button" className={view==='grid'?'active':''} aria-pressed={view==='grid'} onClick={()=>setView('grid')}>Grid</button></div></div>}</div>
+      :<><button type="button" onClick={()=>void openFriendTagging()} disabled={!selectedIds.size}>Tag friends</button><button type="button" onClick={openStoryCard} disabled={!selectedIds.size}>Share</button><button ref={batchTrigger} type="button" className="primary" onClick={openBatchEditor} disabled={!selectedIds.size}>Edit event / venue</button></>}<button type="button" onClick={attachTo?leaveAttachMode:stopSelecting} className="quiet">Done</button></div></div>}
     {loading&&!data.length?<p aria-live="polite">Pouring your collection…</p>:error&&!data.length?<LoadError error={error} fallback="Your journal could not be loaded." onRetry={refresh}/>:data.length?(chronological?<div className="journal-months">{groups.map(group=><section className="journal-month" key={group.key}><h2 className="journal-month-heading">{monthLabel(group.key)}</h2>{renderItems(group.items)}</section>)}</div>:renderItems(data)):(narrowingCount>0||Boolean(params.get('query')))?<div className="empty"><h2>No matching wines</h2><p>Try a different search or clear your filters.</p><button type="button" onClick={()=>{setSearchResetSeq(value=>value+1);setParams(previous=>{const next=new URLSearchParams(previous);for(const key of NARROWING_KEYS)next.delete(key);next.delete('query');next.delete('offset');return next})}}>Clear filters</button></div>:favoriteOnly?<div className="empty favorite-empty"><span><AppIcon kind="heart"/></span><h2>No favorite wines yet</h2><p>Tap the heart on a Journal card or wine page to keep special bottles here.</p><button type="button" onClick={()=>update('favorite','')}>Show all wines</button></div>:<div className="empty"><span><AppIcon kind="journal"/></span><h2>Your journal is empty</h2><p>Scan a bottle label to add your first wine.</p><Link className="button" to="/upload">Scan Wine</Link></div>}
     {error&&data.length>0&&<p className="journal-page-error" role="alert">{error}</p>}
     {totalPages>1&&<nav className="journal-pagination" aria-label="Journal pages"><button type="button" disabled={!hasPrevious||loading} onClick={()=>goToOffset(currentOffset-PAGE_SIZE)}>← Previous</button><form className="journal-page-picker" onSubmit={event=>{event.preventDefault();goToPage()}}><label>Page <input type="number" min="1" max={totalPages} inputMode="numeric" aria-label="Journal page number" value={pageDraft} onChange={event=>setPageDraft(event.target.value)}/> of {totalPages}</label><button type="submit" disabled={loading||pageDraft===String(currentPage)}>Go</button><span>{resultLabel}</span></form><button type="button" disabled={!hasNext||loading} onClick={()=>goToOffset(nextOffset??currentOffset+PAGE_SIZE)}>Next →</button></nav>}

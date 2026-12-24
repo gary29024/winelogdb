@@ -34,11 +34,14 @@ describe('the journal filter disclosure',()=>{
     expect(keys).not.toContain("'offset'");
   });
 
-  it('puts reset with the filters rather than among the layout controls',()=>{
+  it('keeps every control on one row, and what is narrowing the list on a line of its own',()=>{
+    // Two rows of buttons put the first wine more than halfway down a phone.
     const bar=library.slice(library.indexOf('journal-filter-bar'),library.indexOf('filter-pills'));
-    expect(bar).toContain('journal-filter-reset');
-    const actions=library.slice(library.indexOf('journal-view-actions'));
-    expect(actions.slice(0,400),'reset should have left the view bar').not.toContain('journal-filter-reset');
+    const places=['journal-filter-toggle','journal-select-toggle','journal-result-count','journal-view-toggle',
+      'journal-filter-chips','journal-filter-reset'].map(name=>bar.indexOf(name));
+    expect(places).not.toContain(-1);
+    expect([...places].sort((a,b)=>a-b)).toEqual(places);
+    expect(styles).toMatch(/\.journal-filter-chips\{[^}]*flex:1 0 100%/);
   });
 });
 
