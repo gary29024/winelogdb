@@ -1,5 +1,6 @@
 import { createRemoteJWKSet,jwtVerify } from 'jose';
 import { ApiError,appOrigin,body,cookie,hash,json,randomToken,seconds,setCookie,settings,type IdentityEnv,type Member } from './common';
+import { signInAllowed,withinLimits,type RequestLimitEnv } from './requestLimits';
 import { assignHandle,backfillHandles,handleProblem,handleTaken,normalizeHandle,validHandle } from './handles';
 
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
@@ -61,6 +62,7 @@ export class SignInRefused extends ApiError{constructor(status:number,message:st
  * verified Google account can join as a member while the member limit has
  * room; invitations are no longer needed. The limit is checked inside the
  * INSERT itself, so two people signing up for the last place cannot both get it.
+ * A suspended member does not take up a place.
  */
 export async function bindGoogleAccount(env:IdentityEnv,claims:{sub:string;email:string;name:string}){
  const existing=await env.DB.prepare('SELECT u.* FROM auth_identities i JOIN app_users u ON u.id=i.user_id WHERE i.provider=? AND i.subject=?').bind('google',claims.sub).first<Member>();
@@ -70,13 +72,13 @@ export async function bindGoogleAccount(env:IdentityEnv,claims:{sub:string;email
  const full=()=>new SignInRefused(403,'WineLog is full right now. Please try again later.','full');
  if(!isOwner){
   const config=await settings(env.DB);
-  const count=await env.DB.prepare("SELECT count(*) AS n FROM app_users WHERE role='member'").first<{n:number}>();
+  const count=await env.DB.prepare("SELECT count(*) AS n FROM app_users WHERE role='member' AND status='active'").first<{n:number}>();
   if((count?.n??0)>=config.memberLimit)throw full();
  }
  try{
   await env.DB.batch([
    isOwner?env.DB.prepare("INSERT INTO app_users(id,email,display_name,role) VALUES(?,?,?,'owner') ON CONFLICT(id) DO UPDATE SET email=excluded.email,display_name=excluded.display_name,role='owner',status='active'").bind(id,claims.email,claims.name):
-    env.DB.prepare("INSERT INTO app_users(id,email,display_name,role) SELECT ?,?,?,'member' WHERE (SELECT count(*) FROM app_users WHERE role='member')<json_extract((SELECT value_json FROM pilot_settings WHERE id=1),'$.memberLimit')").bind(id,claims.email,claims.name),
+    env.DB.prepare("INSERT INTO app_users(id,email,display_name,role) SELECT ?,?,?,'member' WHERE (SELECT count(*) FROM app_users WHERE role='member' AND status='active')<json_extract((SELECT value_json FROM pilot_settings WHERE id=1),'$.memberLimit')").bind(id,claims.email,claims.name),
    // When the conditional INSERT above adds nothing, this foreign key fails and the whole batch rolls back.
    env.DB.prepare('INSERT INTO auth_identities(provider,subject,user_id) VALUES(?,?,?)').bind('google',claims.sub,id),
    env.DB.prepare('INSERT OR IGNORE INTO credit_wallets(user_id) VALUES(?)').bind(id)
@@ -88,14 +90,17 @@ export async function bindGoogleAccount(env:IdentityEnv,claims:{sub:string;email
  const handle=await assignHandle(env.DB,id,claims.name);
  return {id,email:claims.email,display_name:claims.name,handle,role:isOwner?'owner':'member',status:'active'} as Member;
 }
-export async function authRoute(request:Request,env:IdentityEnv):Promise<Response|null>{
+export async function authRoute(request:Request,env:IdentityEnv&RequestLimitEnv):Promise<Response|null>{
  const url=new URL(request.url);
+ // Signing out, here or everywhere, always goes through.
+ const signedIn=async()=>{const member=await authenticate(request,env);await withinLimits(request,env,member);return member};
  if(url.pathname==='/api/public/config'&&request.method==='GET')return json({supportEmail:env.SUPPORT_EMAIL?.trim()||null});
  if(url.pathname==='/api/auth/login')return json({error:'Password login has been retired. Use Google.'},410);
  if(url.pathname==='/api/auth/google/start'&&request.method==='GET'){
   if(!env.GOOGLE_CLIENT_ID||!env.GOOGLE_CLIENT_SECRET||!(env.OWNER_GOOGLE_SUB||env.OWNER_EMAIL))throw new ApiError(503,'Google sign-in has not been configured');
   if(!env.AUTH_SECRET||env.AUTH_SECRET.length<32)throw new ApiError(503,'AUTH_SECRET must be at least 32 characters');
   const origin=appOrigin(env),state=randomToken(),nonce=randomToken(),verifier=randomToken();
+  if(!await signInAllowed(request,env))return new Response(null,{status:302,headers:{Location:`${origin}/login?error=busy`,'Cache-Control':'no-store'}});
   await env.DB.prepare('INSERT INTO auth_flows(state_hash,nonce,verifier,invitation_hash,expires_at) VALUES(?,?,?,?,?)').bind(await hash(state),nonce,verifier,null,seconds()+600).run();
   const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));
   const challenge=btoa(String.fromCharCode(...digest)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -124,19 +129,19 @@ export async function authRoute(request:Request,env:IdentityEnv):Promise<Respons
   verifyOrigin(request,env);await env.DB.prepare('DELETE FROM auth_sessions WHERE token_hash=?').bind(await hash(cookie(request,SESSION))).run();return json({ok:true},200,{'Set-Cookie':setCookie(SESSION,'',0)});
  }
  if(url.pathname==='/api/me'&&request.method==='GET'){
-  const member=await authenticate(request,env);
+  const member=await signedIn();
   // Waiting friend requests ride along so the top bar can show its dot without a request of its own.
   const waiting=await env.DB.prepare("SELECT count(*) AS n FROM friend_requests r JOIN app_users u ON u.id=r.sender_id AND u.status='active' WHERE r.recipient_id=? AND r.status='pending'").bind(member.id).first<{n:number}>();
   return json({user:member,friendRequests:Number(waiting?.n)||0});
  }
  if(url.pathname==='/api/me/handle-check'&&request.method==='GET'){
-  const member=await authenticate(request,env),handle=normalizeHandle(url.searchParams.get('handle')),problem=handleProblem(handle);
+  const member=await signedIn(),handle=normalizeHandle(url.searchParams.get('handle')),problem=handleProblem(handle);
   if(problem)return json({handle,available:false,problem});
   const available=handle===member.handle||!await handleTaken(env.DB,handle,member.id);
   return json({handle,available,problem:available?null:'That user ID is taken'});
  }
  if(url.pathname==='/api/me'&&request.method==='PATCH'){
-  verifyOrigin(request,env);const member=await authenticate(request,env),data=await body(request);
+  verifyOrigin(request,env);const member=await signedIn(),data=await body(request);
   if(data.displayName===undefined&&data.handle===undefined)throw new ApiError(400,'Nothing to update');
   const display_name=data.displayName===undefined?member.display_name:profileName(data.displayName);
   const handle=data.handle===undefined?member.handle??null:validHandle(data.handle);
@@ -148,7 +153,7 @@ export async function authRoute(request:Request,env:IdentityEnv):Promise<Respons
   return json({user:{...member,display_name,handle}});
  }
  if(url.pathname==='/api/me/tour'&&request.method==='PATCH'){
-  verifyOrigin(request,env);const member=await authenticate(request,env),tour_state=tourState(await body(request));
+  verifyOrigin(request,env);const member=await signedIn(),tour_state=tourState(await body(request));
   await env.DB.prepare('UPDATE app_users SET tour_state=? WHERE id=?').bind(tour_state,member.id).run();return json({user:{...member,tour_state}});
  }
  if(url.pathname==='/api/auth/logout-all'&&request.method==='POST'){verifyOrigin(request,env);const member=await authenticate(request,env);await body(request);await env.DB.prepare('DELETE FROM auth_sessions WHERE user_id=?').bind(member.id).run();return json({ok:true},200,{'Set-Cookie':setCookie(SESSION,'',0)})}

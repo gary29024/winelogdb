@@ -81,7 +81,7 @@ export function AccountPage(){
  const resourceStatus=(keys:string[])=>keys.map(key=>loadErrors[key]
   ?<p role="alert" key={key}>{loadErrors[key]} <button type="button" onClick={()=>void load(keys.includes('access')?'usage':'friends')}>Retry</button></p>
   :!loaded[key]?<p role="status" key={key}>Loading {key==='code'?'friend code':key}…</p>:null);
- const account=getAccount(),isOwner=account?.role==='owner',smart=usage.kinds.find(item=>item.kind==='search_embedding'),providerRequests=usage.kinds.reduce((sum,item)=>sum+item.requests,0),runs=usage.kinds.reduce((sum,item)=>sum+item.runs,0),actions=access.actionAccess??[],allowanceActions=actions.filter(item=>item.accessMode==='allowance');
+ const account=getAccount(),isOwner=account?.role==='owner',smart=usage.kinds.find(item=>item.kind==='search_embedding'),providerRequests=usage.kinds.reduce((sum,item)=>sum+item.requests,0),runs=usage.kinds.reduce((sum,item)=>sum+item.runs,0),actions=(access.actionAccess??[]).filter(item=>item.accessMode==='included'||item.limit>0),allowanceActions=actions.filter(item=>item.accessMode==='allowance');
  const resetsAt=allowanceActions[0]?.resetsAt;
  const sinceLabel=(since?:string)=>{const date=since?new Date(since.replace(' ','T')+(since.includes('Z')?'':'Z')):null;return date&&!Number.isNaN(date.getTime())?`Friends since ${date.toLocaleDateString(undefined,{month:'short',year:'numeric'})}`:'Friend'};
  return <section className="account-page settings-page">
@@ -161,7 +161,7 @@ export function AccountPage(){
       </li>)}</ul>}
       <details className="settings-fold"><summary>Sent requests {!!requests.outgoing.length&&<span className="settings-chip">{requests.outgoing.length} pending</span>}</summary>
        {loaded.requests&&!requests.outgoing.length&&<p className="settings-hint">No pending sent requests.</p>}
-       {!!requests.outgoing.length&&<ul className="settings-people">{requests.outgoing.map(item=><li key={item.id}><span className="settings-avatar" aria-hidden="true">{item.display_name.charAt(0)}</span><span className="settings-person"><strong>{item.display_name}{item.handle&&<span className="settings-handle"> @{item.handle}</span>}</strong><span>Awaiting acceptance</span></span><button className="settings-quiet" disabled={busy} aria-label={`Cancel request to ${item.display_name}`} onClick={()=>void run(()=>apiJson(`/api/friends/requests/${item.id}`,'DELETE'),'Friend request cancelled.')}>Cancel</button></li>)}</ul>}
+       {!!requests.outgoing.length&&<ul className="settings-people">{requests.outgoing.map(item=><li key={item.id}><span className="settings-avatar" aria-hidden="true">{item.display_name.replace(/^@/,'').charAt(0)}</span><span className="settings-person"><strong>{item.display_name}{item.handle&&<span className="settings-handle"> @{item.handle}</span>}</strong><span>Awaiting acceptance</span></span><button className="settings-quiet" disabled={busy} aria-label={`Cancel request to ${item.display_name}`} onClick={()=>void run(()=>apiJson(`/api/friends/requests/${item.id}`,'DELETE'),'Friend request cancelled.')}>Cancel</button></li>)}</ul>}
       </details>
      </div>
     </section>

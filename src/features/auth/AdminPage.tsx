@@ -7,10 +7,11 @@ import '../../styles/settingsCards.css';
 import { Link } from 'react-router-dom';
 import { useEffect,useState,type ReactNode } from 'react';
 import { apiJson } from '../../lib/auth/api';
-type Member={id:string;display_name:string;handle?:string|null;email:string;role:string;status:string;balance:number;reserved:number};
+/** `guest`: a member who isn't the owner's friend in WineLog (worker/multiUser/guests.ts). */
+type Member={id:string;display_name:string;handle?:string|null;email:string;role:string;status:string;guest?:number;balance:number;reserved:number};
 type MemberUsageKind={kind:string;requests:number;searchQueries:number;units:number;estimatedMarginalUsd:number};
 type MemberUsage={userId:string;requests:number;searchQueries:number;promptTokens:number;outputTokens:number;smartSearchRequests:number;smartSearchUnits:number;estimatedMarginalUsd:number;kinds:MemberUsageKind[]};
-type ActionPolicy={action:string;label:string;accessMode:'included'|'allowance';weeklyLimit:number};
+type ActionPolicy={action:string;label:string;accessMode:'included'|'allowance';weeklyLimit:number;guestWeeklyLimit:number};
 type ActionAllowance={action:string;label:string;accessMode:'included'|'allowance';baseLimit:number;granted:number;limit:number;used:number;pending:number;remaining:number|null;weekStart:string;resetsAt:string};
 type MemberActionAccess={userId:string;actions:ActionAllowance[]};
 type BackupStatus={photos:{copied:number;bytes:number;waiting:number};databaseRuns:Array<{id:string;started_at:string;finished_at:string|null;rows_written:number;bytes_written:number}>};
@@ -18,9 +19,9 @@ type Overview={backups?:BackupStatus|null;members:Member[];actions:string[];sett
 type RolloutState='not_started'|'paused'|'running'|'complete';
 type RolloutStatus={places?:{state:RolloutState;processed:number;total:number;corrected:number;kept:number;unrecorded:number;error:string|null};translation?:{state:RolloutState;wines:{processed:number;total:number};producers:{processed:number;total:number};sections:number;error:string|null};lwinCurrent?:{total:number;automatic:number;manual:number;identityConflicts:number;fieldUpdates:number;needsReview:number;withoutLwin:number;optedOut:number};storage:{state:RolloutState;objects:number;error:string|null};research:{state:RolloutState;wines:{processed:number;total:number};producers:{processed:number;total:number};error:string|null};lwin:{state:RolloutState;processed:number;total:number;matched:number;ambiguous:number;unmatched:number;conflict:number;error:string|null};lwinValidation:{state:RolloutState;processed:number;total:number;verified:number;review:number;error:string|null;reviewListUnavailable?:boolean;reviewItems:Array<{id:string;producer:string;wineName:string;lwin7:string;candidates:string[]}>};lwinAi:{state:RolloutState;processed:number;total:number;matched:number;deterministic:number;ai:number;review:number;error:string|null}};
 type RolloutAction='storage'|'research'|'lwin'|'lwin-validate'|'lwin-ai'|'translate'|'places';
-const defaults={memberLimit:25,memberStorageBytes:100*1024*1024,totalStorageBytes:8*1024*1024*1024,aiConcurrency:2,aiDailyOperations:100,aiDailyEmbeddingRequests:400,aiMonthlyBudgetUsd:0,aiUnitBudgetUsd:1,cloudflareWarningUsd:0,cloudflareStopUsd:0,cloudflareObservedUsd:0,cloudflareObservedMonth:new Date().toISOString().slice(0,7),allowOverages:true};
+const defaults={memberLimit:25,memberStorageBytes:100*1024*1024,totalStorageBytes:8*1024*1024*1024,aiConcurrency:2,aiDailyOperations:100,aiDailyEmbeddingRequests:400,aiMonthlyBudgetUsd:0,aiUnitBudgetUsd:1,cloudflareWarningUsd:0,cloudflareStopUsd:0,cloudflareObservedUsd:0,cloudflareObservedMonth:new Date().toISOString().slice(0,7),allowOverages:true,guestAiConcurrency:4,guestAiDailyOperations:50,guestAiMonthlyBudgetUsd:0,guestStorageBytes:2*1024*1024*1024};
 const budgetKeys=Object.keys(defaults);
-const budgetLabels:Record<string,string>={memberLimit:'Member limit (owner excluded)',memberStorageBytes:'Storage per member (bytes; 0 = unlimited)',totalStorageBytes:'Total storage (bytes; 0 = unlimited)',aiConcurrency:'Simultaneous AI actions',aiDailyOperations:'Global AI units per day',aiDailyEmbeddingRequests:'Smart Search embeddings per account per day',aiMonthlyBudgetUsd:'Monthly AI budget (US$)',aiUnitBudgetUsd:'Estimated hold per unit, including retries (US$)',cloudflareWarningUsd:'Cloudflare warning amount (US$)',cloudflareStopUsd:'Cloudflare stop amount (US$)',cloudflareObservedUsd:'Measured Cloudflare cost this month (US$)',cloudflareObservedMonth:'Measurement month (YYYY-MM)',allowOverages:'Allow paid Cloudflare usage below the hard stop'};
+const budgetLabels:Record<string,string>={memberLimit:'Member limit (owner excluded)',memberStorageBytes:'Storage per member (bytes; 0 = unlimited)',totalStorageBytes:'Total storage (bytes; 0 = unlimited)',aiConcurrency:'Simultaneous AI actions',aiDailyOperations:'Global AI units per day',aiDailyEmbeddingRequests:'Smart Search embeddings per account per day',aiMonthlyBudgetUsd:'Monthly AI budget (US$)',aiUnitBudgetUsd:'Estimated hold per unit, including retries (US$)',cloudflareWarningUsd:'Cloudflare warning amount (US$)',cloudflareStopUsd:'Cloudflare stop amount (US$)',cloudflareObservedUsd:'Measured Cloudflare cost this month (US$)',cloudflareObservedMonth:'Measurement month (YYYY-MM)',allowOverages:'Allow paid Cloudflare usage below the hard stop',guestAiConcurrency:'AI actions running at the same time for all members who aren’t your friends. One person gets at most half.',guestAiDailyOperations:'AI actions per day for all members who aren’t your friends. One person gets at most half.',guestAiMonthlyBudgetUsd:'The most that members who aren’t your friends can use of the monthly AI budget (US$; 0 = no AI for them)',guestStorageBytes:'The most photo storage that members who aren’t your friends can use of the total (bytes; 0 = no limit of their own)'};
 const formatBytes=(bytes:number)=>{if(!Number.isFinite(bytes)||bytes<=0)return '0 B';const units=['B','KB','MB','GB','TB'];let value=bytes,index=0;while(value>=1024&&index<units.length-1){value/=1024;index++}return `${value<10&&index>0?value.toFixed(1):Math.round(value)} ${units[index]}`};
 const labelKind=(kind:string)=>kind.replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
 const stateLabel=(state:RolloutState)=>state==='not_started'?'Not started':state==='paused'?'Paused':state==='running'?'Running':'Complete';
@@ -30,10 +31,11 @@ const MB=1024*1024,GB=1024*MB;
 // Settings grouped as the owner thinks about them. Storage is entered in MB or
 // GB and saved in bytes; the long original wording stays as each field's tooltip.
 type BudgetField={key:string;label:string;scale?:number};
-const budgetGroups:Array<{title:string;fields:BudgetField[]}>=[
- {title:'Members & storage',fields:[{key:'memberLimit',label:'Member limit'},{key:'memberStorageBytes',label:'Storage per member (MB)',scale:MB},{key:'totalStorageBytes',label:'Total storage (GB)',scale:GB}]},
- {title:'AI capacity',fields:[{key:'aiConcurrency',label:'AI actions at once'},{key:'aiDailyOperations',label:'AI units per day'},{key:'aiDailyEmbeddingRequests',label:'Smart Search per person per day'}]},
- {title:'Money',fields:[{key:'aiMonthlyBudgetUsd',label:'Monthly AI budget (US$)'},{key:'aiUnitBudgetUsd',label:'Hold per AI unit (US$)'},{key:'cloudflareWarningUsd',label:'Cloudflare warn at (US$)'},{key:'cloudflareStopUsd',label:'Cloudflare stop at (US$)'},{key:'cloudflareObservedUsd',label:'Cloudflare cost so far (US$)'},{key:'cloudflareObservedMonth',label:'Measured month'},{key:'allowOverages',label:'Allow paid usage below the stop'}]}
+const budgetGroups:Array<{title:string;fields:BudgetField[];wide?:boolean}>=[
+ {title:'All members',wide:true,fields:[{key:'memberLimit',label:'Member limit'},{key:'memberStorageBytes',label:'Storage per member (MB)',scale:MB},{key:'totalStorageBytes',label:'Total storage (GB)',scale:GB},{key:'aiDailyEmbeddingRequests',label:'Smart Search per person per day'}]},
+ {title:'Your friends, together',fields:[{key:'aiConcurrency',label:'AI actions at once'},{key:'aiDailyOperations',label:'AI actions per day'}]},
+ {title:'Everyone else, together',fields:[{key:'guestAiConcurrency',label:'AI actions at once'},{key:'guestAiDailyOperations',label:'AI actions per day'},{key:'guestAiMonthlyBudgetUsd',label:'Of the monthly AI budget (US$)'},{key:'guestStorageBytes',label:'Of the total storage (GB)',scale:GB}]},
+ {title:'Money',wide:true,fields:[{key:'aiMonthlyBudgetUsd',label:'Monthly AI budget (US$)'},{key:'aiUnitBudgetUsd',label:'Hold per AI unit (US$)'},{key:'cloudflareWarningUsd',label:'Cloudflare warn at (US$)'},{key:'cloudflareStopUsd',label:'Cloudflare stop at (US$)'},{key:'cloudflareObservedUsd',label:'Cloudflare cost so far (US$)'},{key:'cloudflareObservedMonth',label:'Measured month'},{key:'allowOverages',label:'Allow paid usage below the stop'}]}
 ];
 const initial=(name:string)=>name.trim().charAt(0)||'?';
 function heldOperationLabel(path:string){
@@ -60,7 +62,9 @@ export function AdminPage(){
  useEffect(()=>{const refresh=()=>{void apiJson<RolloutStatus>('/api/admin/rollout/status').then(setRolloutStatus).catch(()=>undefined)};window.addEventListener('focus',refresh);return()=>window.removeEventListener('focus',refresh)},[]);
 
  useEffect(()=>{if(!rolloutRunning)return;const timer=window.setInterval(()=>{void apiJson<RolloutStatus>('/api/admin/rollout/status').then(setRolloutStatus).catch(()=>undefined)},5000);return()=>window.clearInterval(timer)},[rolloutRunning]);
- useEffect(()=>{const members=data?.members.filter(item=>item.role==='member')??[];if(!grantMemberId&&members[0])setGrantMemberId(members[0].id);const allowed=policies.filter(item=>item.accessMode==='allowance');if(!allowed.some(item=>item.action===grantAction))setGrantAction(allowed[0]?.action??'')},[data,policies,grantMemberId,grantAction]);
+ // Friends need extra runs only for features with a weekly number; everyone else has one for each.
+ const grantable=policies.filter(item=>item.accessMode==='allowance'||Boolean(data?.members.find(member=>member.id===grantMemberId)?.guest)),grantableActions=grantable.map(item=>item.action).join();
+ useEffect(()=>{const members=data?.members.filter(item=>item.role==='member')??[];if(!grantMemberId&&members[0])setGrantMemberId(members[0].id);const allowed=grantableActions.split(',');if(!allowed.includes(grantAction))setGrantAction(allowed[0])},[data,grantMemberId,grantAction,grantableActions]);
  async function run(fn:()=>Promise<unknown>){setBusy(true);setMessage('');try{const result=await fn();setMessage(typeof result==='string'?result:'Saved');await load()}catch(e){setMessage((e as Error).message)}finally{setBusy(false)}}
  async function startRollout(kind:RolloutAction,refresh=false){
   const result=await apiJson<{accepted:boolean;alreadyComplete?:boolean;alreadyRunning?:boolean;refreshing?:boolean;status:RolloutStatus}>(`/api/admin/rollout/${kind}`,'POST',kind==='storage'?{}:{refresh});setRolloutStatus(result.status);
@@ -74,16 +78,17 @@ export function AdminPage(){
   return result.accepted?'Background task paused. The current small batch may finish, but no further batch will be chained.':result.alreadyPaused?'Background task is already paused.':'That background task is not running.';
  }
  const usageByUser=new Map(data?.memberUsage.items.map(item=>[item.userId,item])??[]),storageByUser=new Map(data?.storage.map(item=>[item.owner_id,Number(item.metered_byte_size)||0])??[]),accessByUser=new Map(data?.actionAccess.map(item=>[item.userId,item.actions])??[]);
- const members=data?.members.filter(item=>item.role==='member')??[],allowancePolicies=policies.filter(item=>item.accessMode==='allowance');
+ const members=data?.members.filter(item=>item.role==='member')??[],activeMembers=members.filter(item=>item.status==='active').length;
  const researchProcessed=(rolloutStatus?.research.wines.processed??0)+(rolloutStatus?.research.producers.processed??0),researchTotal=(rolloutStatus?.research.wines.total??0)+(rolloutStatus?.research.producers.total??0);
  // storage_totals keeps a '*' row with the deployment total beside each owner's row; summing every row counted it twice.
  const storageUsed=storageByUser.get('*')??[...storageByUser].filter(([owner])=>owner!=='*').reduce((sum,[,value])=>sum+value,0),totalStorage=Number(savedConfig.totalStorageBytes)||0,memberLimit=Number(savedConfig.memberLimit)||0,needsReview=rolloutStatus?.lwinCurrent?.needsReview??0;
  const configDirty=JSON.stringify(config)!==JSON.stringify(savedConfig),policiesDirty=JSON.stringify(policies)!==JSON.stringify(savedPolicies);
  function changePolicy(action:string,patch:Partial<ActionPolicy>){setPolicies(current=>current.map(item=>item.action===action?{...item,...patch}:item))}
+ const runsField=(label:string,value:number,change:(value:number)=>void)=><label className="settings-num is-compact"><span className="visually-hidden">{label}</span><input type="number" min="0" max="10000" step="1" disabled={busy} value={value} onChange={e=>change(Math.max(0,Math.floor(Number(e.target.value)||0)))}/></label>;
  function goToField(target:string,field:string){selectSection(target);window.setTimeout(()=>document.getElementById(field)?.focus(),60)}
  function saveAccess(){void run(async()=>{
   if(configDirty){await apiJson('/api/admin/settings','PUT',config);setSavedConfig(config)}
-  if(policiesDirty){await apiJson('/api/admin/action-policies','PUT',{policies:policies.map(({action,accessMode,weeklyLimit})=>({action,accessMode,weeklyLimit}))});setSavedPolicies(policies)}
+  if(policiesDirty){await apiJson('/api/admin/action-policies','PUT',{policies:policies.map(({action,accessMode,weeklyLimit,guestWeeklyLimit})=>({action,accessMode,weeklyLimit,guestWeeklyLimit}))});setSavedPolicies(policies)}
   return 'Access & budgets saved.';
  })}
  // One background job: name and state, a line of figures, a bar while it has a total, its last error, and one action.
@@ -111,7 +116,7 @@ export function AdminPage(){
  {data?.settings?.cloudflareAutoRolled===true&&<div className="settings-banner is-quiet" role="status"><p><strong>New month, nothing paused.</strong> The Cloudflare cost for {String(config.cloudflareObservedMonth)} started at $0. Update it when you have this month’s figure, so your warn and stop amounts stay accurate.</p><button type="button" onClick={()=>goToField('access','budget-cloudflareObservedUsd')}>Update cost</button></div>}
  {Number(config.cloudflareObservedUsd)>=Number(config.cloudflareWarningUsd)&&Number(config.cloudflareWarningUsd)>0&&<div className="settings-banner" role="alert"><p><strong>Cloudflare spending has reached your warning amount.</strong> Review current usage before more AI work.</p></div>}
  {data&&<dl className="settings-kpis">
-  <div><dt>Members</dt><dd>{members.length}{memberLimit>0&&<small> of {memberLimit}</small>}</dd></div>
+  <div><dt>Members</dt><dd>{activeMembers}{memberLimit>0&&<small> of {memberLimit}</small>}</dd></div>
   <div title="What the provider bill comes to this month. Searches inside Google's monthly free allowance cost nothing here."><dt>AI bill · {data.aiCost.month??data.memberUsage.month}</dt><dd>US${data.aiCost.usd.toFixed(2)} <small>{data.aiCost.freeRemaining?`${data.aiCost.searches} searches, all free`:`${data.aiCost.searches} searches`}</small></dd></div>
   <div className={totalStorage>0&&storageUsed>totalStorage?'is-attention':''}><dt>Storage{totalStorage>0&&storageUsed>totalStorage?' · over limit':''}</dt><dd>{formatBytes(storageUsed)}{totalStorage>0&&<small> of {formatBytes(totalStorage)}</small>}</dd></div>
   <div className={needsReview?'is-attention':''}><dt>Needs review</dt><dd>{needsReview} <small>LWIN</small></dd></div>
@@ -125,13 +130,13 @@ export function AdminPage(){
    <tbody>{data.members.map(member=>{const usage=usageByUser.get(member.id),storage=storageByUser.get(member.id)??0,access=accessByUser.get(member.id),isMember=member.role==='member',open=expanded===member.id;return [
     <tr key={member.id}>
      <td><div className="settings-table-person"><span className="settings-avatar" aria-hidden="true">{initial(member.display_name)}</span><div><strong>{member.display_name}</strong><span>{[member.handle?`@${member.handle}`:'',member.email].filter(Boolean).join(' · ')}</span></div></div></td>
-     <td><span className={`settings-chip${member.role==='owner'?' is-accent':member.status==='active'?' is-good':' is-warn'}`}>{member.role==='owner'?'Owner':member.status==='active'?'Active':'Suspended'}</span></td>
+     <td><span className={`settings-chip${member.role==='owner'?' is-accent':member.status!=='active'?' is-warn':member.guest?'':' is-good'}`}>{member.role==='owner'?'Owner':member.status!=='active'?'Suspended':member.guest?'Not a friend':'Friend'}</span></td>
      <td className="is-number" data-label="AI requests">{usage?.requests??0}</td>
-     <td className="is-number" data-label="List-price cost">US${(usage?.estimatedMarginalUsd??0).toFixed(3)}</td>
+     <td className="is-number" data-label="Cost">US${(usage?.estimatedMarginalUsd??0).toFixed(3)}</td>
      <td className="is-number" data-label="Storage">{formatBytes(storage)}</td>
      <td><details className="settings-menu"><summary aria-label={`More options for ${member.display_name}`}>⋯</summary><div>
       <button type="button" onClick={e=>{setExpanded(open?'':member.id);e.currentTarget.closest('details')?.removeAttribute('open')}}>{open?'Hide details':'Show details'}</button>
-      {isMember&&!!allowancePolicies.length&&<button type="button" onClick={e=>{setGrantMemberId(member.id);e.currentTarget.closest('details')?.removeAttribute('open');window.setTimeout(()=>document.getElementById('grant-runs')?.focus(),30)}}>Grant extra runs…</button>}
+      {isMember&&(Boolean(member.guest)||policies.some(item=>item.accessMode==='allowance'))&&<button type="button" onClick={e=>{setGrantMemberId(member.id);e.currentTarget.closest('details')?.removeAttribute('open');window.setTimeout(()=>document.getElementById('grant-runs')?.focus(),30)}}>Grant extra runs…</button>}
       {isMember&&<button type="button" className={member.status==='active'?'settings-danger':''} disabled={busy} onClick={()=>void run(()=>apiJson(`/api/admin/members/${member.id}`,'PATCH',{status:member.status==='active'?'suspended':'active'}))}>{member.status==='active'?'Suspend':'Restore'}</button>}
      </div></details></td>
     </tr>,
@@ -143,14 +148,15 @@ export function AdminPage(){
    ]})}</tbody>
   </table></div>
   {!members.length&&<p className="settings-hint">No members yet.</p>}
-  <p className="settings-hint settings-card-foot">{memberLimit>0&&members.length>=memberLimit?<><strong>WineLog is full.</strong> New people who sign in see a “full” message. Raise the member limit in Access & budgets to let more in.</>:<>Sign-up is open: anyone who signs in with Google joins as a member{memberLimit>0?`, up to your limit of ${memberLimit}`:''}.</>}</p>
+  <p className="settings-hint settings-card-foot">{memberLimit>0&&activeMembers>=memberLimit?<><strong>WineLog is full.</strong> New people who sign in see a “full” message. Raise the member limit in Access & budgets to let more in.</>:<>Sign-up is open: anyone who signs in with Google joins as a member{memberLimit>0?`, up to your limit of ${memberLimit}`:''}. Suspended members don’t take up a place.</>}</p>
+  <p className="settings-hint">Members who aren’t your friends share a smaller part of the AI and photo storage, so they can’t use up what your friends need. To give someone your friends’ limits, add them in <Link to="/account?section=friends">Account & friends</Link>.</p>
   <p className="settings-hint">Cached or friend-reused results do not use a run, and failed work gives the run back. Allowance weeks reset Monday 00:00 UTC and do not roll over.</p>
  </section>}
- {!!members.length&&!!allowancePolicies.length&&<form className="settings-card" onSubmit={e=>{e.preventDefault();void run(async()=>{await apiJson('/api/admin/action-grants','POST',{userId:grantMemberId,action:grantAction,runs:grantRuns,reason:grantReason,idempotencyKey:crypto.randomUUID()});setGrantRuns(1);setGrantReason('');return 'Additional free allocation granted for this week.'})}}>
+ {!!members.length&&!!grantable.length&&<form className="settings-card" onSubmit={e=>{e.preventDefault();void run(async()=>{await apiJson('/api/admin/action-grants','POST',{userId:grantMemberId,action:grantAction,runs:grantRuns,reason:grantReason,idempotencyKey:crypto.randomUUID()});setGrantRuns(1);setGrantReason('');return 'Additional free allocation granted for this week.'})}}>
   <div className="settings-card-head"><h2>Grant extra runs</h2><small>This week only</small></div>
   <fieldset className="settings-grant" disabled={busy}><legend className="visually-hidden">Grant additional free allocation</legend>
    <label>Member<select value={grantMemberId} onChange={e=>setGrantMemberId(e.target.value)}>{members.map(item=><option key={item.id} value={item.id}>{item.display_name}{item.handle?` (@${item.handle})`:` · ${item.email}`}</option>)}</select></label>
-   <label>Feature<select value={grantAction} onChange={e=>setGrantAction(e.target.value)}>{allowancePolicies.map(item=><option key={item.action} value={item.action}>{item.label}</option>)}</select></label>
+   <label>Feature<select value={grantAction} onChange={e=>setGrantAction(e.target.value)}>{grantable.map(item=><option key={item.action} value={item.action}>{item.label}</option>)}</select></label>
    <label>Extra successful runs this week<input id="grant-runs" className="settings-grant-runs" type="number" min="1" max="1000" step="1" value={grantRuns} onChange={e=>setGrantRuns(Math.max(1,Math.floor(Number(e.target.value)||1)))}/></label>
    <label>Reason (optional)<input value={grantReason} maxLength={300} onChange={e=>setGrantReason(e.target.value)}/></label>
   </fieldset>
@@ -162,24 +168,25 @@ export function AdminPage(){
  </section><section hidden={section!=='access'} aria-label="Access and budgets">
  <div className="settings-card">
   <div className="settings-card-head"><h2>Limits & budgets</h2><small>Members only. Your own AI is never limited; its usage is still recorded.</small></div>
-  <div className="settings-groups">{budgetGroups.map(group=><fieldset key={group.title} disabled={busy} className={group.fields.length>4?'is-wide':undefined}><legend>{group.title}</legend>{group.fields.map(({key,label,scale})=>{const value=config[key],id=`budget-${key}`;
+  <div className="settings-groups">{budgetGroups.map(group=><fieldset key={group.title} disabled={busy} className={group.wide?'is-wide':undefined}><legend>{group.title}</legend>{group.fields.map(({key,label,scale})=>{const value=config[key],id=`budget-${key}`;
    if(typeof value==='boolean')return <label key={key} className="settings-switch settings-group-switch" title={budgetLabels[key]}><input id={id} type="checkbox" role="switch" checked={value} onChange={e=>setConfig({...config,[key]:e.target.checked})}/>{label}</label>;
    if(typeof value==='number')return <label key={key} className="settings-num" title={budgetLabels[key]}>{label}<input id={id} type="number" min="0" step="any" value={scale?Number((value/scale).toFixed(scale===GB?2:1)):value} onChange={e=>setConfig({...config,[key]:scale?Math.round(Number(e.target.value)*scale):Number(e.target.value)})}/></label>;
    return <label key={key} className="settings-num" title={budgetLabels[key]}>{label}<input id={id} value={String(value??'')} placeholder="YYYY-MM" onChange={e=>setConfig({...config,[key]:e.target.value})}/></label>;
   })}</fieldset>)}</div>
-  <p className="settings-hint">0 means unlimited for storage. Hover a field for its full description.</p>
+  <p className="settings-hint">“Your friends” are the members you’ve added as friends in WineLog. Everyone else shares their own part, so they can’t use up what your friends need. For storage, 0 means no limit.</p>
  </div>
  <div className="settings-card">
-  <div className="settings-card-head"><h2>Member AI access</h2><small>Free successful runs per member per week</small></div>
-  {policies.length?<div className="settings-table-scroll"><table className="settings-table">
-   <thead><tr><th scope="col">Feature</th><th scope="col">Free for all</th><th scope="col" className="is-number">Runs per week</th></tr></thead>
+  <div className="settings-card-head"><h2>AI runs a week</h2><small>For each person</small></div>
+  {policies.length?<div className="settings-table-scroll"><table className="settings-table is-access">
+   <thead><tr><th scope="col">Feature</th><th scope="col" className="is-number">Your friends</th><th scope="col" className="is-number">Everyone else</th></tr></thead>
    <tbody>{policies.map(policy=><tr key={policy.action}>
     <td><strong>{policy.label}</strong></td>
-    <td><label className="settings-switch"><input type="checkbox" role="switch" aria-label={`${policy.label} included free for all members`} disabled={busy} checked={policy.accessMode==='included'} onChange={e=>changePolicy(policy.action,{accessMode:e.target.checked?'included':'allowance'})}/></label></td>
-    <td className="is-number">{policy.accessMode==='included'?<span className="settings-hint">No limit</span>:<label className="settings-num is-compact"><span className="visually-hidden">{policy.label} free successful runs per member per week</span><input type="number" min="0" max="10000" step="1" disabled={busy} value={policy.weeklyLimit} onChange={e=>changePolicy(policy.action,{weeklyLimit:Math.max(0,Math.floor(Number(e.target.value)||0))})}/></label>}</td>
+    <td><div className="settings-access"><label className="settings-switch"><input type="checkbox" role="switch" aria-label={`${policy.label}: no limit for your friends`} disabled={busy} checked={policy.accessMode==='included'} onChange={e=>changePolicy(policy.action,{accessMode:e.target.checked?'included':'allowance'})}/></label>
+     {policy.accessMode==='included'?<span className="settings-hint">No limit</span>:runsField(`${policy.label}: runs a week for each friend`,policy.weeklyLimit,weeklyLimit=>changePolicy(policy.action,{weeklyLimit}))}</div></td>
+    <td className="is-number">{runsField(`${policy.label}: runs a week for everyone else`,policy.guestWeeklyLimit,guestWeeklyLimit=>changePolicy(policy.action,{guestWeeklyLimit}))}</td>
    </tr>)}</tbody>
   </table></div>:<p className="settings-hint">No member AI features are configured.</p>}
-  <p className="settings-hint">Only successful new provider work uses a run. Smart Search stays free and is limited by “Smart Search per person per day” above.</p>
+  <p className="settings-hint">The switch gives your friends a feature without a limit. Only successful new work uses a run. Smart Search has its own number above.</p>
  </div>
  <div className={`settings-savebar${configDirty||policiesDirty?' is-dirty':''}`} role="group" aria-label="Save access and budgets">
   <span>{configDirty||policiesDirty?'You have unsaved changes':'All changes saved'}</span>

@@ -130,6 +130,27 @@ describe('the single wine page',()=>{
     expect(producer.value).toBe('Domaine Dujac');
   });
 
+  it('says why a scan is refused, and takes the photo along when the wine is added by hand',async()=>{
+    await render();
+    const fetchMock=globalThis.fetch as ReturnType<typeof vi.fn>,passThrough=fetchMock.getMockImplementation()!;
+    const usedUp='Single wine scan: you’ve used all 20 runs for this week. You get more on Monday. You can still add wines by hand.';
+    fetchMock.mockImplementation(async(url:string,init?:RequestInit)=>String(url).startsWith('/api/credits/quotes')?Response.json({error:usedUp},{status:429}):passThrough(url,init));
+    await pick('front.jpg');
+    expect(button('Add it by hand with this photo')).toBeUndefined();
+    await click(button('Identify this wine')!);
+    expect(host!.querySelector('.scan-error')?.textContent).toBe(usedUp);
+    expect(calls).toHaveLength(0);
+    await click(button('Add it by hand with this photo')!);
+    expect(host!.querySelector('.review h2')?.textContent).toBe('Add the wine yourself');
+    expect((host!.querySelector('.review input') as HTMLInputElement).value).toBe('');
+    expect(host!.textContent).toContain('1 photo will be saved');
+    expect(button('Identify this wine')).toBeUndefined();
+    // Other photos start over.
+    await pick('another.jpg');
+    expect(host!.querySelector('.review')).toBeNull();
+    expect(button('Identify this wine')?.disabled).toBe(false);
+  });
+
   it('shows the labels being scanned while it waits, then puts the list back',async()=>{
     await render();
     await pick('front.jpg','back.jpg');

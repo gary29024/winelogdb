@@ -59,6 +59,7 @@ export async function startStack() {
     r2Buckets: { WINE_IMAGES: 'journey-images', REFERENCE_DATA: 'journey-images' }, r2Persist: join(persist, 'v3/r2'),
     images: { binding: 'IMAGES' },
     queueProducers: { RESEARCH_QUEUE: 'journey-research' },
+    ratelimits: Object.fromEntries((production.ratelimits ?? []).map(({ name, ...limit }) => [name, limit])),
     assets: { directory: resolve('dist/client'), binding: 'ASSETS', run_worker_first: ['/api/*'], routerConfig: { has_user_worker: true }, assetConfig: { not_found_handling: 'single-page-application' } },
     bindings: {
       APP_URL: 'http://127.0.0.1', AUTH_SECRET: 'local-journey-only-secret-0123456789abcdef',

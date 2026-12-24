@@ -1,4 +1,5 @@
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
+import { befriendOwner } from './support/befriendOwner';
 import { realD1 } from './support/realD1';
 import publicWorker from '../../worker/multiUserEntry';
 import { hash,seconds,stamp } from '../../worker/multiUser/common';
@@ -37,6 +38,7 @@ beforeEach(async()=>{
     for(const suffix of ['front','back'])database.sql.prepare("INSERT INTO wine_images(id,owner_id,wine_id,object_key,content_type,byte_size,width,height,upload_status,created_at) VALUES(?,?,?,?,'image/jpeg',100,1200,1200,'uploaded',?)").run(`${user}-${suffix}`,user,`${user}-wine`,`${user}/${suffix}.jpg`,createdAt);
     database.sql.prepare('INSERT INTO wine_sparkling_details(owner_id,wine_id,details_json,updated_at) VALUES(?,?,?,?)').run(user,`${user}-wine`,'{"dosageGPerL":0}',createdAt);
   }
+  befriendOwner(database.sql,'member');
   const config={memberLimit:25,memberStorageBytes:100_000_000,totalStorageBytes:8_000_000_000,aiConcurrency:4,aiDailyOperations:100,aiDailyEmbeddingRequests:400,aiMonthlyBudgetUsd:100,aiUnitBudgetUsd:1,cloudflareWarningUsd:5,cloudflareStopUsd:10,cloudflareObservedUsd:0,cloudflareObservedMonth:stamp().slice(0,7),allowOverages:true};
   database.sql.prepare('INSERT INTO pilot_settings(id,value_json) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json').run(JSON.stringify(config));
   const bucket={
@@ -148,7 +150,7 @@ describe('Champagne extraction public multi-user pipeline',()=>{
     await process();expect(provider).not.toHaveBeenCalled();expect(operation(accepted.creditOperationId).status).toBe('failed');
   });
   it('does not bypass the deployment budget for included actions',async()=>{
-    database.sql.prepare("UPDATE pilot_settings SET value_json=json_set(value_json,'$.aiMonthlyBudgetUsd',0.5)").run();const input=await prepare(),q=await input.quoted.json() as Quote;
+    database.sql.prepare("UPDATE pilot_settings SET value_json=json_set(value_json,'$.aiMonthlyBudgetUsd',0.05)").run();const input=await prepare(),q=await input.quoted.json() as Quote;
     const response=await input.execute(q.id);expect(response.status).toBe(503);expect(await response.json()).toMatchObject({error:expect.stringContaining('monthly AI budget')});expect(provider).not.toHaveBeenCalled();expect(delivered).toHaveLength(0);expect(objects.size).toBe(0);
   });
   it('retains the durable outbox on dispatch failure and dispatches the same job later',async()=>{

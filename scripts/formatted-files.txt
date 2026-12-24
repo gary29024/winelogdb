@@ -44,3 +44,9 @@ src/components/PageProblem.tsx
 tests/unit/pageProblem.test.tsx
 src/features/auth/SignOutCard.tsx
 tests/unit/signOutCard.test.tsx
+worker/multiUser/guests.ts
+worker/multiUser/requestLimits.ts
+tests/unit/support/befriendOwner.ts
+tests/unit/guests.test.ts
+tests/unit/heldWork.test.ts
+tests/unit/accountUnavailable.test.ts

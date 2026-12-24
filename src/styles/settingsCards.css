@@ -164,6 +164,17 @@
 .settings-table tbody>tr.settings-table-details>td{padding:10px 12px 12px;background:var(--ground);border-radius:var(--r-sm)}
 .settings-table tbody>tr.settings-table-details>td>:first-child{margin-top:0}
 .settings-table-details .settings-stats{margin-bottom:8px}
+/* Runs a week: the friends' switch and number share a cell, so the two kinds of member sit side by side on a phone. */
+.settings-access{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.settings-page .settings-content .settings-card .is-access label.settings-num input{width:64px}
+@media(max-width:360px){
+ .settings-access{gap:6px}
+ .settings-table.is-access th,.settings-table.is-access td{padding-left:4px;padding-right:4px}
+ .settings-table.is-access th:first-child,.settings-table.is-access td:first-child{padding-left:0}
+ .settings-table.is-access th:last-child,.settings-table.is-access td:last-child{padding-right:0}
+ .settings-table.is-access th{white-space:normal}
+ .settings-page .settings-content .settings-card .is-access label.settings-num input{width:44px;padding:5px 4px}
+}
 .settings-page .settings-content .settings-breakdown{display:grid;gap:4px;margin:8px 0 0;padding:0;list-style:none;font-size:.8rem}
 .settings-breakdown li{display:flex;justify-content:space-between;gap:12px}
 .settings-breakdown li span:last-child{text-align:right;color:var(--ink-4);font-variant-numeric:tabular-nums}
@@ -182,7 +193,7 @@
 .settings-page .settings-content .settings-grant input.settings-grant-runs{width:110px;min-height:40px;font-weight:400}
 .settings-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;align-items:start}
 .settings-page .settings-content .settings-groups fieldset{display:grid;gap:8px;margin:0;padding:10px 12px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--paper);min-width:0}
-.settings-page .settings-content .settings-groups fieldset.is-wide{grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));column-gap:24px}
+.settings-page .settings-content .settings-groups fieldset.is-wide{grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));column-gap:24px}
 .settings-page .settings-content .settings-groups legend{padding:0 4px;font-size:.7rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-6)}
 .settings-page .settings-content label.settings-group-switch{white-space:normal;font-size:.82rem;color:var(--ink-3)}
 

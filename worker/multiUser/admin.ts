@@ -1,5 +1,7 @@
 import { CREDIT_ACTIONS,releaseHeldOperation } from './credits';
+import type { ObservedCost } from './aiAdmission';
 import { ApiError,body,json,ownerOnly,positive,settings,stamp,textField,type IdentityEnv,type Member,type PilotSettings } from './common';
+import { GUEST_IDS_SQL,isGuest } from './guests';
 import { MEMBER_AI_ACTIONS,memberAccessWeek,memberAiAccessForUsers,memberAiPolicies,type MemberAiAction } from './memberAccess';
 import { marginalCostUsd,monthGroundingUsd,readAiRates,tokenCostUsd,type AiRateEnv } from '../../src/lib/usage/rates';
 import { billingMonth } from '../../src/lib/usage/billingPeriod';
@@ -14,6 +16,21 @@ export async function deploymentAiCost(db:D1Database,env:AiRateEnv){
  const rows=(await db.prepare('SELECT model,tier,sum(search_queries) AS searchQueries,sum(prompt_tokens) AS promptTokens,sum(output_tokens) AS outputTokens FROM ai_usage_monthly WHERE month=? GROUP BY model,tier').bind(month).all<{model:string;tier:string;searchQueries:number;promptTokens:number;outputTokens:number}>()).results;
  const searches=rows.reduce((n,r)=>n+r.searchQueries,0),tokens=rows.reduce((n,r)=>n+tokenCostUsd(r,rates,r.model,{tier:r.tier}),0);
  return {month,usd:tokens+monthGroundingUsd(searches,rates),searches,freeRemaining:Math.max(0,rates.groundingFreePerMonth-searches)};
+}
+
+/**
+ * What this month has cost so far, for admitting a member's next AI action.
+ *
+ * The guests' part (./guests.ts) prices every search, like the member list in
+ * Owner controls: the month's free searches are the owner's, so guests using
+ * them up counts against what guests share.
+ */
+export async function observedAiCost(db:D1Database,env:AiRateEnv):Promise<ObservedCost>{
+ const rates=readAiRates(env);
+ const [all,guests]=await Promise.all([deploymentAiCost(db,env),
+  db.prepare(`SELECT model,tier,sum(search_queries) AS searchQueries,sum(prompt_tokens) AS promptTokens,sum(output_tokens) AS outputTokens
+   FROM ai_usage_monthly WHERE month=? AND owner_id IN (${GUEST_IDS_SQL}) GROUP BY model,tier`).bind(billingMonth()).all<{model:string;tier:string;searchQueries:number;promptTokens:number;outputTokens:number}>()]);
+ return {usd:all.usd,guestUsd:guests.results.reduce((sum,row)=>sum+marginalCostUsd(row,rates,row.model,{tier:row.tier}),0)};
 }
 
 /**
@@ -49,7 +66,7 @@ export async function adminRoute(request:Request,env:IdentityEnv&AiRateEnv,membe
  const path=new URL(request.url).pathname;if(!path.startsWith('/api/admin/'))return null;ownerOnly(member);
  if(path==='/api/admin/overview'&&request.method==='GET'){
   const [members,prices,settingsValue,aiCost,memberUsage,storage,rollout,reviewOperations,actionPolicies,backups]=await Promise.all([
-   env.DB.prepare('SELECT u.*,w.balance,w.reserved FROM app_users u JOIN credit_wallets w ON w.user_id=u.id ORDER BY u.created_at').all(),
+   env.DB.prepare(`SELECT u.*,w.balance,w.reserved,u.id IN (${GUEST_IDS_SQL}) AS guest FROM app_users u JOIN credit_wallets w ON w.user_id=u.id ORDER BY u.created_at`).all(),
    env.DB.prepare('SELECT * FROM credit_prices ORDER BY created_at DESC LIMIT 100').all(),
    settings(env.DB).catch(()=>null),deploymentAiCost(env.DB,env),memberAiUsage(env.DB,env),
    env.DB.prepare('SELECT owner_id,byte_size,metered_byte_size FROM storage_totals').all(),env.DB.prepare('SELECT * FROM rollout_state').all(),
@@ -68,7 +85,13 @@ export async function adminRoute(request:Request,env:IdentityEnv&AiRateEnv,membe
  if(path==='/api/admin/settings'&&request.method==='PUT'){
   const b=await body(request),amount=(key:string)=>{const v=Number(b[key]);if(!Number.isFinite(v)||v<0||v>1e9)throw new ApiError(400,`Invalid ${key}`);return v};
   const storage=(key:string,max:number)=>{const v=Number(b[key]);if(!Number.isSafeInteger(v)||v<0||v>max)throw new ApiError(400,`Invalid ${key}`);return v};
-  const value:PilotSettings={memberLimit:positive(b.memberLimit,25),memberStorageBytes:storage('memberStorageBytes',100_000_000_000),totalStorageBytes:storage('totalStorageBytes',1_000_000_000_000),aiConcurrency:positive(b.aiConcurrency,4),aiDailyOperations:positive(b.aiDailyOperations,1000),aiDailyEmbeddingRequests:positive(b.aiDailyEmbeddingRequests,100_000),aiMonthlyBudgetUsd:amount('aiMonthlyBudgetUsd'),aiUnitBudgetUsd:amount('aiUnitBudgetUsd'),cloudflareWarningUsd:amount('cloudflareWarningUsd'),cloudflareStopUsd:amount('cloudflareStopUsd'),cloudflareObservedUsd:amount('cloudflareObservedUsd'),cloudflareObservedMonth:textField(b.cloudflareObservedMonth),allowOverages:b.allowOverages===true};
+  // A page opened before guests had a part of their own leaves these out; what is saved then stays.
+  const kept=await settings(env.DB).catch(()=>null),guests=(key:'guestAiConcurrency'|'guestAiDailyOperations'|'guestAiMonthlyBudgetUsd'|'guestStorageBytes',max:number,whole=true)=>{
+   if(b[key]===undefined)return kept?.[key];
+   const v=Number(b[key]);if(!Number.isFinite(v)||v<0||v>max||whole&&!Number.isSafeInteger(v))throw new ApiError(400,`Invalid ${key}`);return v;
+  };
+  const value:PilotSettings={memberLimit:positive(b.memberLimit,1000),memberStorageBytes:storage('memberStorageBytes',100_000_000_000),totalStorageBytes:storage('totalStorageBytes',1_000_000_000_000),aiConcurrency:positive(b.aiConcurrency,4),aiDailyOperations:positive(b.aiDailyOperations,1000),aiDailyEmbeddingRequests:positive(b.aiDailyEmbeddingRequests,100_000),aiMonthlyBudgetUsd:amount('aiMonthlyBudgetUsd'),aiUnitBudgetUsd:amount('aiUnitBudgetUsd'),cloudflareWarningUsd:amount('cloudflareWarningUsd'),cloudflareStopUsd:amount('cloudflareStopUsd'),cloudflareObservedUsd:amount('cloudflareObservedUsd'),cloudflareObservedMonth:textField(b.cloudflareObservedMonth),allowOverages:b.allowOverages===true,
+   guestAiConcurrency:guests('guestAiConcurrency',20),guestAiDailyOperations:guests('guestAiDailyOperations',1000),guestAiMonthlyBudgetUsd:guests('guestAiMonthlyBudgetUsd',1e9,false),guestStorageBytes:guests('guestStorageBytes',1_000_000_000_000)};
   if(value.cloudflareWarningUsd>=value.cloudflareStopUsd||value.aiMonthlyBudgetUsd<=0||value.aiUnitBudgetUsd<=0||!/^\d{4}-\d{2}$/.test(value.cloudflareObservedMonth))throw new ApiError(400,'Set a positive AI budget and a Cloudflare stop threshold above the warning threshold');
   await env.DB.prepare('INSERT INTO pilot_settings(id,value_json) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=?').bind(JSON.stringify(value),stamp()).run();return json({settings:value});
  }
@@ -77,11 +100,11 @@ export async function adminRoute(request:Request,env:IdentityEnv&AiRateEnv,membe
   const seen=new Set<string>(),statements:D1PreparedStatement[]=[];
   for(const item of raw){
    if(!item||typeof item!=='object'||Array.isArray(item))throw new ApiError(400,'Invalid member AI access rule');
-   const row=item as Record<string,unknown>,action=String(row.action) as MemberAiAction,accessMode=String(row.accessMode),weeklyLimit=Number(row.weeklyLimit);
+   const row=item as Record<string,unknown>,action=String(row.action) as MemberAiAction,accessMode=String(row.accessMode),weeklyLimit=Number(row.weeklyLimit),guestWeeklyLimit=row.guestWeeklyLimit===undefined?null:Number(row.guestWeeklyLimit);
    if(!MEMBER_AI_ACTIONS.includes(action)||seen.has(action))throw new ApiError(400,'Unknown or duplicate member AI action');
    if(accessMode!=='included'&&accessMode!=='allowance')throw new ApiError(400,'Access mode must be included or allowance');
-   if(!Number.isSafeInteger(weeklyLimit)||weeklyLimit<0||weeklyLimit>10_000)throw new ApiError(400,'Weekly free-run limit must be a non-negative integer');
-   seen.add(action);statements.push(env.DB.prepare('UPDATE member_ai_action_policies SET access_mode=?,weekly_limit=?,updated_at=?,updated_by=? WHERE action=?').bind(accessMode,weeklyLimit,stamp(),member.id,action));
+   if([weeklyLimit,guestWeeklyLimit??0].some(limit=>!Number.isSafeInteger(limit)||limit<0||limit>10_000))throw new ApiError(400,'Weekly free-run limit must be a non-negative integer');
+   seen.add(action);statements.push(env.DB.prepare('UPDATE member_ai_action_policies SET access_mode=?,weekly_limit=?,guest_weekly_limit=coalesce(?,guest_weekly_limit),updated_at=?,updated_by=? WHERE action=?').bind(accessMode,weeklyLimit,guestWeeklyLimit,stamp(),member.id,action));
   }
   if(seen.size!==MEMBER_AI_ACTIONS.length)throw new ApiError(400,'Provide one access rule for every member AI action');
   await env.DB.batch(statements);return json({policies:await memberAiPolicies(env.DB)});
@@ -92,7 +115,7 @@ export async function adminRoute(request:Request,env:IdentityEnv&AiRateEnv,membe
   if(!MEMBER_AI_ACTIONS.includes(action))throw new ApiError(400,'Unknown member AI action');
   if(!await env.DB.prepare("SELECT id FROM app_users WHERE id=? AND role='member'").bind(userId).first())throw new ApiError(404,'Member not found');
   const policy=await env.DB.prepare('SELECT access_mode FROM member_ai_action_policies WHERE action=?').bind(action).first<{access_mode:string}>();
-  if(policy?.access_mode!=='allowance')throw new ApiError(400,'This action is already included for all members');
+  if(policy?.access_mode!=='allowance'&&!await isGuest(env.DB,userId))throw new ApiError(400,'Your friends already have this without a limit');
   const weekStart=memberAccessWeek().weekStart,id=`action-grant:${member.id}:${key}`;
   const prior=await env.DB.prepare('SELECT user_id,action,week_start,runs,reason FROM member_ai_action_grants WHERE id=?').bind(id).first<{user_id:string;action:string;week_start:string;runs:number;reason:string}>();
   if(prior&&(prior.user_id!==userId||prior.action!==action||prior.week_start!==weekStart||prior.runs!==runs||prior.reason!==reason))throw new ApiError(409,'Grant key already used');

@@ -11,7 +11,8 @@ import { workKey,activeFriendWork } from './researchWork';
 import { researchInputFingerprint } from './provider';
 import { ApiError,boundedBytes,hash,json,seconds,settings,stamp,type Member } from './common';
 import { WINE_RESEARCH_RECOVERY_MS } from '../../src/lib/research/recoveryPolicy';
-import { aiAdmission,admissionError,type AdmissionReason } from './aiAdmission';
+import { aiAdmission,admissionError,unitsHoldUsd,type AdmissionReason,type ObservedCost } from './aiAdmission';
+import { isGuest } from './guests';
 import { maintainOperation } from './jobs';
 
 export { requiresAiReservation as aiRoute } from '../../src/lib/ai/reservedRoutes';
@@ -179,7 +180,7 @@ async function maintainMatchingOperation(db:D1Database,op:CreditOperation){
  * is another request's, still open for the same work, rather than this
  * request's own earlier attempt replayed under its Idempotency-Key.
  */
-export async function reserve(request:Request,env:CreditEnv,member:Member,observedUsd=0):Promise<{operation:CreditOperation;existing:boolean;joined?:boolean}>{
+export async function reserve(request:Request,env:CreditEnv,member:Member,observed:ObservedCost={usd:0,guestUsd:0}):Promise<{operation:CreditOperation;existing:boolean;joined?:boolean}>{
  const quoteId=request.headers.get('X-WineLog-Quote'),key=request.headers.get('Idempotency-Key');
  if(!quoteId||!key||key.length>128)throw new ApiError(402,'Review an AI credit quote before starting');
  const fingerprint=await requestFingerprint(request);
@@ -190,7 +191,7 @@ export async function reserve(request:Request,env:CreditEnv,member:Member,observ
  if(running)return {operation:running,existing:true,joined:true};
  const quoted=await env.DB.prepare('SELECT * FROM credit_quotes WHERE id=? AND user_id=? AND expires_at>?').bind(quoteId,member.id,seconds()).first<{path:string;fingerprint:string;units_json:string;total:number}>();
  if(!quoted||quoted.fingerprint!==fingerprint||quoted.path!==new URL(request.url).pathname)throw new ApiError(409,'Quote expired or request changed; review a new quote');
- const config=member.role==='owner'?null:await settings(env.DB);
+ const config=member.role==='owner'?null:await settings(env.DB),guest=member.role!=='owner'&&await isGuest(env.DB,member.id);
  if(config){
   if(config.cloudflareObservedUsd>=config.cloudflareStopUsd)throw new ApiError(503,'The Cloudflare spending limit has been reached. Ask the owner to review the budget; no work was submitted.');
   if(!config.allowOverages&&config.cloudflareObservedUsd>0)throw new ApiError(503,'Paid Cloudflare usage is disabled and usage has a recorded cost. Ask the owner to review the budget; no work was submitted.');
@@ -201,8 +202,8 @@ export async function reserve(request:Request,env:CreditEnv,member:Member,observ
  if(needed.some(u=>!quotedUnits.some(q=>q.id===u.id&&q.action===u.action&&q.cacheKey===u.cacheKey&&q.targetFingerprint===u.targetFingerprint)))throw new ApiError(409,'Work changed; review a new quote');
  const units=quotedUnits.filter(q=>needed.some(u=>u.id===q.id&&u.action===q.action)).map(unit=>member.role==='owner'?{...unit,credits:0,priceId:'owner-exempt'}:unit);
  const lockKeys=[...new Set([...(subjectKey?[subjectKey]:[]),...units.flatMap(unit=>unit.researchKey?[unit.researchKey]:[])])];
- const total=units.reduce((n,u)=>n+u.credits,0),id=crypto.randomUUID(),now=stamp();
- const gate=aiAdmission({user:member.id,path,quoteId,lockKeys,parents:units.flatMap(u=>u.parentOperationId?[u.parentOperationId]:[]),units:units.length,total,now,observedUsd,config});
+ const total=units.reduce((n,u)=>n+u.credits,0),id=crypto.randomUUID(),now=stamp(),holdUsd=unitsHoldUsd(units,config);
+ const gate=aiAdmission({user:member.id,path,quoteId,lockKeys,parents:units.flatMap(u=>u.parentOperationId?[u.parentOperationId]:[]),units:units.length,total,now,holdUsd,observed,config,guest});
  const inserted='EXISTS(SELECT 1 FROM credit_operations WHERE id=?)';
  let reason:AdmissionReason|null=null;
  try{
@@ -211,7 +212,7 @@ export async function reserve(request:Request,env:CreditEnv,member:Member,observ
     AND NOT EXISTS(SELECT 1 FROM credit_operations o WHERE o.id=research_work.operation_id AND o.status IN ('reserved','running','review'))`).bind(member.id),
    env.DB.prepare(`INSERT INTO credit_operations(id,user_id,request_key,quote_id,path,fingerprint,units_json,reserved,status,created_at,updated_at,budget_hold_usd)
     SELECT ?,?,?,?,?,?,?,?,'reserved',?,?,? WHERE (${gate.sql}) IS NULL`)
-    .bind(id,member.id,key,quoteId,quoted.path,fingerprint,JSON.stringify(units),total,now,now,units.length*(config?.aiUnitBudgetUsd??0),...gate.binds),
+    .bind(id,member.id,key,quoteId,quoted.path,fingerprint,JSON.stringify(units),total,now,now,holdUsd,...gate.binds),
    // A policy refusal writes nothing. Unexpected constraint/storage failures
    // still roll back the whole batch, without being called a credit shortage.
    env.DB.prepare(`INSERT INTO credit_ledger(id,user_id,operation_id,kind,amount,actor_id,reason) SELECT ?,?,?,'reserve',?,?,? WHERE ${inserted}`).bind(`${id}:reserve`,member.id,id,total,member.id,'AI quote accepted',id),
@@ -332,8 +333,18 @@ export async function stopWaitingForWineResearch(db:D1Database,op:CreditOperatio
  if(unresolved)console.warn(JSON.stringify({event:'deep_search_stopped_unresolved',operationId:op.id,userId:op.user_id,requestId:op.run_id??op.id,reserved:op.reserved,captured}));
  return {ok:true,cancelled:true,alreadyTerminal:false,stoppedWaiting:true,requestId:op.run_id??op.id};
 }
+/** A scan answers within its own request, which gives up after a minute or two. */
+const SCAN_ANSWERS_WITHIN_MS=15*60_000,readsPhotosNow=(path:string)=>path==='/api/recognition'||path.endsWith('/sheet/parse');
 export async function reconcileOperation(db:D1Database,op:CreditOperation){
  if(!['running','reserved','review'].includes(op.status))return;
+ // Nothing can still arrive for a scan this old. Held for the owner to release,
+ // every reading that timed out kept a place at the AI, and its part of the
+ // budget, from everyone else. One that did answer (only the second look by the
+ // stronger model timed out) counts as the run it was.
+ if(readsPhotosNow(op.path)&&Date.parse(op.created_at)<Date.now()-SCAN_ANSWERS_WITHIN_MS){
+  const answered=op.response_status===200&&!(JSON.parse(op.response_json??'{}') as {error?:unknown}).error;
+  await settle(db,op,answered?op.reserved:0,undefined,answered);return;
+ }
  if(/\/deep-search$|^\/api\/producers\//.test(op.path)&&!op.run_id&&Date.parse(op.created_at)<Date.now()-15*60_000){
   const body=JSON.stringify({error:'Research reservation expired before dispatch',supportId:op.id,expiryId:crypto.randomUUID()}),gate={sql:'EXISTS(SELECT 1 FROM credit_operations WHERE id=? AND response_json=?)',binds:[op.id,body]};
   const expired=await db.batch([
@@ -446,12 +457,12 @@ export async function reconcileOperation(db:D1Database,op:CreditOperation){
  * outcome could not be confirmed. It closes the hold as failed, keeps any
  * research that was saved and charges only for that, and stops a held producer
  * batch from continuing. Provider receipts are kept for investigation; a late
- * reply is still recorded but no longer holds anything.
+ * reply is still recorded but no longer holds anything. Maintenance does the
+ * same for work that has been held for two days (jobs.ts).
  */
-export async function releaseHeldOperation(db:D1Database,operationId:string){
+export async function releaseHeldOperation(db:D1Database,operationId:string,message='Released by the owner after an unconfirmed provider outcome. Any saved research is kept.'){
  const op=await db.prepare("SELECT * FROM credit_operations WHERE id=? AND status='review'").bind(operationId).first<CreditOperation>();
  if(!op)throw new ApiError(409,'This operation is no longer held');
- const message='Released by the owner after an unconfirmed provider outcome. Any saved research is kept.';
  const units=JSON.parse(op.units_json) as CreditUnit[];let captured=0,successfulUnits=0;
  if(op.path.endsWith('/deep-search')){
   for(const unit of await validatedWineUnits(db,op)){captured+=unit.credits;successfulUnits++}

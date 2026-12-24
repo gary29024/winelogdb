@@ -18,7 +18,10 @@ export async function friendRequestRoute(request:Request,env:IdentityEnv,member:
    WHERE r.status='pending' AND (r.sender_id=? OR r.recipient_id=?) ORDER BY r.created_at,r.id LIMIT 48`)
    .bind(member.id,member.id,member.id).all<FriendRequest&{display_name:string;handle:string|null}>();
   const item=(row:FriendRequest&{display_name:string;handle:string|null})=>({id:row.id,display_name:row.display_name,handle:row.handle});
-  return json({incoming:rows.results.filter(row=>row.recipient_id===member.id).map(item),outgoing:rows.results.filter(row=>row.sender_id===member.id).map(item)});
+  // A user ID can be guessed, and a name is often someone's full name: until they
+  // accept, the sender is shown the ID only.
+  const unanswered=(row:FriendRequest&{handle:string|null})=>({id:row.id,display_name:row.handle?`@${row.handle}`:'A member',handle:null});
+  return json({incoming:rows.results.filter(row=>row.recipient_id===member.id).map(item),outgoing:rows.results.filter(row=>row.sender_id===member.id).map(unanswered)});
  }
  if(path==='/api/friends/requests'&&request.method==='POST'){
   // One box takes either a friend code or an @handle. "@" always means a handle;
@@ -33,12 +36,15 @@ export async function friendRequestRoute(request:Request,env:IdentityEnv,member:
   if(await db.prepare('SELECT 1 FROM friendships WHERE user_id=? AND friend_id=?').bind(member.id,target.id).first())throw new ApiError(409,'You are already friends');
   const existing=await db.prepare("SELECT * FROM friend_requests WHERE status='pending' AND ((sender_id=? AND recipient_id=?) OR (sender_id=? AND recipient_id=?))").bind(member.id,target.id,target.id,member.id).first<FriendRequest>();
   if(existing){if(existing.sender_id!==member.id)throw new ApiError(409,'This member has already sent you a request. Accept it in Friend requests.');return json({id:existing.id,status:'pending'})}
+  // Someone who declined isn't asked again by the same person for a month. They
+  // can still send a request themselves.
   const id=crypto.randomUUID();
   const inserted=await db.prepare(`INSERT OR IGNORE INTO friend_requests(id,sender_id,recipient_id)
    SELECT ?,?,? WHERE (SELECT count(*) FROM friend_requests WHERE sender_id=? AND created_at>=datetime('now','-1 day'))<50
    AND EXISTS(SELECT 1 FROM app_users WHERE id=? AND status='active')
-   AND NOT EXISTS(SELECT 1 FROM friendships WHERE user_id=? AND friend_id=?)`)
-   .bind(id,member.id,target.id,member.id,target.id,member.id,target.id).run();
+   AND NOT EXISTS(SELECT 1 FROM friendships WHERE user_id=? AND friend_id=?)
+   AND NOT EXISTS(SELECT 1 FROM friend_requests WHERE sender_id=? AND recipient_id=? AND status='declined' AND created_at>=datetime('now','-30 days'))`)
+   .bind(id,member.id,target.id,member.id,target.id,member.id,target.id,member.id,target.id).run();
   if(!inserted.meta.changes)throw new ApiError(409,'Request could not be sent. Refresh your requests or try again later.');
   return json({id,status:'pending'},201);
  }

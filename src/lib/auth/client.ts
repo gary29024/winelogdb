@@ -32,15 +32,18 @@ function rememberedAccount():Account|null{
  try{const saved=JSON.parse(localStorage.getItem(REMEMBERED_ACCOUNT)??'null') as Account|null;return saved&&typeof saved.id==='string'?saved:null}catch{return null}
 }
 export async function bootstrapAccount(){
- let response:Response;
- try{response=await fetch('/api/me',{credentials:'same-origin',cache:'no-store'})}
- catch(error){
-  // The request never reached the server: no signal, not signed out. Open as
-  // the person last seen here; anything they try to load says it is offline.
+ let response:Response|null=null,unreachable:unknown;
+ try{response=await fetch('/api/me',{credentials:'same-origin',cache:'no-store'})}catch(error){unreachable=error}
+ // No signal, or a server that could not answer just now: neither means signed
+ // out, which would also delete the copies saved on this phone. Open as the
+ // person last seen here; anything they try to load says what is wrong.
+ if(!response||response.status===429||response.status>=500){
   const saved=rememberedAccount();
-  if(!saved)throw error;
-  if(sessionStorage.getItem('winelog-account')!==saved.id){generation++;forgetLoadedData()}
-  account=saved;setSavedReadsOwner(saved.id);sessionStorage.setItem('winelog-account',saved.id);window.dispatchEvent(new Event(ACCOUNT_UPDATED));return saved;
+  if(saved){
+   if(sessionStorage.getItem('winelog-account')!==saved.id){generation++;forgetLoadedData()}
+   account=saved;setSavedReadsOwner(saved.id);sessionStorage.setItem('winelog-account',saved.id);window.dispatchEvent(new Event(ACCOUNT_UPDATED));return saved;
+  }
+  if(!response)throw unreachable;
  }
  const body=response.ok?await response.json() as {user:Account;friendRequests?:number}:null,next=body?.user??null;
  friendRequests=Number(body?.friendRequests)||0;
