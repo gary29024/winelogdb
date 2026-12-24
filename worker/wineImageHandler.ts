@@ -1,3 +1,4 @@
+import { withoutHiddenDetails } from '../src/lib/images/hiddenDetails';
 import { THUMBNAIL_VERSION,thumbnailObjectKey } from '../src/lib/r2/thumbnails';
 
 type ImageBindings={DB:D1Database;WINE_IMAGES:R2Bucket;IMAGES?:ImagesBinding};
@@ -16,8 +17,10 @@ function privateImage(response:Response,cacheControl=PRIVATE_CACHE){
  * Serve a wine image after the caller has already established that this exact
  * image row is authorized. Both owner and shared-wine routes use this so they
  * resolve to the same original and the same permanent thumbnail object in R2.
+ * Private to this file: what it returns still holds the photo's place, time and
+ * camera, so only the owner's route may pass it on as it is.
  */
-export async function serveWineImageObject(request:Request,env:ImageBindings,owner:string,id:string,objectKey:string,ctx:Pick<ExecutionContext,'waitUntil'>){
+async function serveWineImageObject(request:Request,env:ImageBindings,owner:string,id:string,objectKey:string,ctx:Pick<ExecutionContext,'waitUntil'>){
   const variant=new URL(request.url).searchParams.get('variant');
   if(variant&&variant!=='thumbnail')return Response.json({error:'Unknown image variant'}, {status:400});
   const row={object_key:objectKey};
@@ -100,4 +103,26 @@ export async function serveWineImage(request:Request,env:ImageBindings,owner:str
   const row=await env.DB.prepare('SELECT object_key FROM wine_images WHERE id=? AND owner_id=?').bind(id,owner).first<{object_key:string}>();
   if(!row)return Response.json({error:'Not found'},{status:404});
   return serveWineImageObject(request,env,owner,id,row.object_key,ctx);
+}
+
+/**
+ * The only way a photo reaches a friend: the same picture, with the details
+ * hidden inside the file taken out on the way. It covers the original, the
+ * thumbnail and an original standing in for a missing thumbnail alike.
+ */
+export async function serveSharedWineImage(request:Request,env:ImageBindings,owner:string,id:string,objectKey:string,ctx:Pick<ExecutionContext,'waitUntil'>):Promise<Response>{
+  const response=await serveWineImageObject(request,env,owner,id,objectKey,ctx);
+  if(!response.ok)return response;
+  const clean=withoutHiddenDetails(new Uint8Array(await response.arrayBuffer()));
+  if(clean){
+    const headers=new Headers(response.headers);
+    headers.set('Content-Type',clean.type);
+    return new Response(clean.bytes,{headers});
+  }
+  // A file that cannot be cleaned is never passed on as it is. Its thumbnail is
+  // a new picture made from it, so that stands in; without one, nothing is sent.
+  const thumbnail=new URL(request.url);
+  if(thumbnail.searchParams.get('variant'))return Response.json({error:'This photo cannot be shown'},{status:415});
+  thumbnail.searchParams.set('variant','thumbnail');
+  return serveSharedWineImage(new Request(thumbnail,request),env,owner,id,objectKey,ctx);
 }

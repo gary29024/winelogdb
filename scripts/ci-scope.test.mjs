@@ -95,3 +95,8 @@ test('Journal retrieval changes run the real-stack sharing gate', () => {
   assert.equal(chooseScope(['src/lib/journal/semanticSearch.ts']).platform, true);
   assert.equal(chooseScope(['tests/stack/sharing-journey.spec.ts']).platform, true);
 });
+
+test('a change to the page rules runs the journey that is tested under them', () => {
+  assert.equal(chooseScope(['public/_headers']).platform, true);
+  assert.equal(chooseScope(['public/manifest.webmanifest']).platform, false);
+});

@@ -27,6 +27,8 @@ The test deliberately uses fake local OAuth values and never contacts the Google
 
 The same CI platform tier also installs Chromium and runs `npm run test:stack` after the production build. [`playwright.stack.config.ts`](../playwright.stack.config.ts) keeps this separate from the API-mocked UI suite. The harness applies every migration to fresh isolated local D1, serves the built SPA and production Worker entrypoint through Miniflare, and uses real local R2 and Images bindings. No WineLog API response is mocked.
 
+The page is served with the rules of `public/_headers`, as Cloudflare does it, and the journey fails if the browser refuses anything because of them.
+
 The journey covers owner save/correction/photo upload/tagging, recipient Journal and Smart Search, recipient-owned experience, source updates and revocation. Persisted-state and HTTP assertions cover a third account, private fields, original and cached-thumbnail authorization, cached search results and independently adopted factual research. The [verification report](sharing-journey-verification.md) records reproduction evidence and final results.
 
 External OAuth and embedding providers are local fixtures: synthetic signed tokens still pass through the production callback verifier and session code, while deterministic vectors establish search visibility and persistence. Unexpected Worker egress is rejected. This does not verify real Google authorization, model quality, production Images quota behavior or deployed routing. No production credentials or authentication bypass are required.
