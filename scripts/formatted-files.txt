@@ -40,3 +40,5 @@ tests/unit/tagCounts.test.ts
 src/lib/images/hiddenDetails.ts
 tests/unit/hiddenDetails.test.ts
 tests/unit/support/photoFiles.ts
+src/components/PageProblem.tsx
+tests/unit/pageProblem.test.tsx
