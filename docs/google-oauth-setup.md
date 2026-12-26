@@ -73,6 +73,8 @@ For a small private pilot:
 
 Google currently allows up to 100 test users. Google also says test-user authorisations expire after seven days. WineLog's own session lasts seven days, so a pilot user can simply sign in again.
 
+**Sign-up is open to anyone with a Google account**, and Testing does not prevent that: WineLog asks only for basic identity (`openid`, `email`, `profile`), and Google lets everyone sign in to such an app, on the test user list or not. In Testing they first see a warning that the app is being tested, so publish it once strangers are meant to join.
+
 Once the app is working, the legal pages are publicly reachable, and any custom domain is verified, you can move the Google app to **In production**. WineLog uses only basic identity scopes, not sensitive/restricted scopes; Google may still apply its normal branding/domain verification requirements to a production app.
 
 ## 5. Create the Web OAuth client

@@ -1,5 +1,6 @@
 import { afterEach,describe,expect,it } from 'vitest';
 import { realD1 } from './support/realD1';
+import { befriendOwner } from './support/befriendOwner';
 import { memberAccessWeek,memberActionForRequest,memberAiAccess,memberAiActionAccess,memberAiPolicies,reserveMemberAiAllowance } from '../../worker/multiUser/memberAccess';
 
 const databases:Array<ReturnType<typeof realD1>>=[];
@@ -9,6 +10,7 @@ function setup(){
  const database=realD1();databases.push(database);
  database.sql.prepare("INSERT INTO app_users(id,email,display_name,role) VALUES('alice','alice@example.com','Alice','member')").run();
  database.sql.prepare("INSERT INTO credit_wallets(user_id) VALUES('alice')").run();
+ befriendOwner(database.sql,'alice');
  return database;
 }
 function operation(database:ReturnType<typeof realD1>,id:string,path='/api/wines/w/deep-search'){

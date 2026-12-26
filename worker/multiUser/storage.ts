@@ -1,4 +1,5 @@
 import { ApiError,boundedBytes,settings,stamp } from './common';
+import { GUEST_IDS_SQL } from './guests';
 
 export function meteredBucket(bucket:R2Bucket,db:D1Database,owner:string,policy:{skipMemberLimit?:boolean;countsTowardMemberLimit?:boolean}={}):R2Bucket{
  return new Proxy(bucket,{get(target,key){
@@ -12,12 +13,14 @@ export function meteredBucket(bucket:R2Bucket,db:D1Database,owner:string,policy:
    const result=await db.prepare(`INSERT INTO stored_objects(object_key,owner_id,byte_size,counts_toward_member_limit,updated_at)
     SELECT ?,?,?,?,? WHERE (?=1 OR ?=0 OR coalesce((SELECT metered_byte_size FROM storage_totals WHERE owner_id=?),0)+?-coalesce((SELECT CASE WHEN counts_toward_member_limit=1 THEN byte_size ELSE 0 END FROM stored_objects WHERE object_key=?),0)<=?)
     AND (?=0 OR coalesce((SELECT byte_size FROM storage_totals WHERE owner_id='*'),0)+?-coalesce((SELECT byte_size FROM stored_objects WHERE object_key=?),0)<=?)
+    AND (?=0 OR ? NOT IN (${GUEST_IDS_SQL}) OR coalesce((SELECT sum(byte_size) FROM storage_totals WHERE owner_id IN (${GUEST_IDS_SQL})),0)+?-coalesce((SELECT byte_size FROM stored_objects WHERE object_key=?),0)<=?)
     ON CONFLICT(object_key) DO UPDATE SET byte_size=excluded.byte_size,counts_toward_member_limit=excluded.counts_toward_member_limit,updated_at=excluded.updated_at`).bind(
       objectKey,owner,length,memberMetered,stamp(),
       policy.skipMemberLimit?1:0,config.memberStorageBytes,owner,memberMetered?length:0,objectKey,config.memberStorageBytes,
-      config.totalStorageBytes,length,objectKey,config.totalStorageBytes
+      config.totalStorageBytes,length,objectKey,config.totalStorageBytes,
+      config.guestStorageBytes,owner,length,objectKey,config.guestStorageBytes
     ).run();
-   if(!result.meta.changes)throw new ApiError(413,'Storage limit reached');
+   if(!result.meta.changes)throw new ApiError(413,'There’s no room for more photos. Save without photos, or delete some first.');
    // On uncertain R2 failure the reservation remains conservative until inventory.
    return target.put(objectKey,bytes,options);
   };

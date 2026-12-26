@@ -2,9 +2,13 @@
 
 > **Owner shortcut:** if you are preparing the existing WineLog deployment and do not want to work through implementation details, use [GO_LIVE.md](GO_LIVE.md). It gives the exact Google OAuth and Cloudflare settings to complete **before merging**, so the app can be sign-in-ready immediately after deployment.
 
-This change prepares an invite-only deployment with at most 25 accounts. It does
+This change prepared an invite-only deployment with at most 25 accounts. It does
 not deploy resources, open admission, grant initial member credits, or upgrade a
 plan. The existing `owner` keys remain unchanged in D1 and R2.
+
+Since then sign-up has been opened to anyone with a Google account, up to the
+member limit in Owner controls. What that means for the limits is under
+[Open sign-up: friends and guests](#open-sign-up-friends-and-guests).
 
 ## Configure before launch
 
@@ -183,10 +187,41 @@ operation results remain. Storage deletion also uses a durable cleanup list.
 
 An operation in `review` is intentionally held. Inspect its provider receipt,
 research/batch run, outbox and provider-side status. Do not manually decrement
-wallets or release a reservation while the provider may still finish. Unknown
-provider outcomes need operator reconciliation; there is no automatic timeout
-refund or blind resubmission. Owner grants can compensate a member separately
+wallets or release a reservation while the provider may still finish. Work is
+never blindly resubmitted. Held work keeps its place at the AI, so maintenance
+lets it go once nothing can arrive for it: a scan after 15 minutes, as it answers
+within its own request, and everything else after two days. The owner can release
+it sooner in Owner controls. Owner grants can compensate a member separately
 without rewriting the original ledger.
+
+## Open sign-up: friends and guests
+
+Anyone with a verified Google account joins as a member while there is a place.
+A suspended member does not take up a place. A member who is not one of the
+**owner's friends** in WineLog is a **guest** (`worker/multiUser/guests.ts`).
+Nothing is stored for it: becoming friends with the owner, or no longer being
+friends, counts from the next request. Guests cannot use up what the owner's
+friends need:
+
+| | Owner's friends | Guests |
+| --- | --- | --- |
+| AI runs a week, per person | Per feature: without a limit, or a number | Per feature: always a number (`guest_weekly_limit`, migration 0098); a feature added later starts at 0 |
+| AI actions at once and per day | `aiConcurrency`, `aiDailyOperations` | Counted apart: `guestAiConcurrency` (4), `guestAiDailyOperations` (50); one guest gets at most half |
+| AI budget a month | `aiMonthlyBudgetUsd`, for everyone together | At most `guestAiMonthlyBudgetUsd` of it (40%), priced like the member list: searches at list price, also the month's free ones |
+| Photo storage | `totalStorageBytes`, for everyone together | At most `guestStorageBytes` of it (a quarter) |
+
+The numbers in brackets apply until the owner saves others in Owner controls →
+Access & budgets. Any of the guests' three AI numbers at 0 closes the AI to them.
+Extra runs for one person go through Grant extra runs.
+
+Against scripts (`worker/multiUser/requestLimits.ts`), for every member but the
+owner: 1,800 requests a minute and 2,000 changes a day (`member_changes`). Starting
+a sign-in is limited to 20 a minute from one connection, as each start writes a
+row before anyone has signed in. The limits per minute use Cloudflare's rate
+limiting binding (`ratelimits` in `wrangler.jsonc`), which counts per location.
+
+A sender sees only the user ID of someone they asked to be friends until that
+person accepts, and cannot ask again for 30 days after being declined.
 
 ## Budgets and free allowances
 
@@ -194,7 +229,7 @@ Storage allowances apply per member and across the bucket. Member AI admission c
 concurrency, daily actions, measured monthly provider usage, and outstanding
 estimated holds. `aiUnitBudgetUsd` must cover the entire unit including expected
 retry/fallback costs and all producer catalogue slices. It is an estimate, not
-a provider-enforced limit. Owner AI bypasses app-level credit, concurrency, daily,
+a provider-enforced limit. Reading a photo holds at most US$0.10 of it. Owner AI bypasses app-level credit, concurrency, daily,
 monthly-budget and Cloudflare usage gates, including stale measurement months.
 Owner operations retain zero-credit ledger records, research locks, idempotency
 and provider usage accounting; new owner operations do not reserve budget holds.

@@ -4,9 +4,10 @@ import { ApiError,json,seconds,stamp,type IdentityEnv } from './multiUser/common
 import { authenticate,authRoute,verifyOrigin } from './multiUser/auth';
 import { runBackups,type BackupEnv } from './backup';
 import { socialRoute } from './multiUser/social';
-import { adminRoute,deploymentAiCost } from './multiUser/admin';
+import { adminRoute,observedAiCost } from './multiUser/admin';
 import { aiRoute,creditRead,publicAiResponse,quote,reserve,saveOperationResponse,reconcileOperation,stopWaitingForWineResearch,wineTargets,settle,type CreditOperation } from './multiUser/credits';
-import { memberActionForRequest,memberAiAccess,memberAiActionAccess,reserveMemberAiAllowance } from './multiUser/memberAccess';
+import { withinLimits,type RequestLimitEnv } from './multiUser/requestLimits';
+import { allowanceMessage,memberActionForRequest,memberAiAccess,memberAiActionAccess,reserveMemberAiAllowance } from './multiUser/memberAccess';
 import { providerAuthorization } from './multiUser/provider';
 import { claimDelivery,durableQueue,finishDelivery,flushOutbox,isQueueCleanup,maintainJobs,maintainOperation,markUncertain,type JobEnvelope } from './multiUser/jobs';
 import { meteredBucket } from './multiUser/storage';
@@ -25,7 +26,7 @@ import { batchSubmitRoute,champagneExtractionRoute } from '../src/lib/ai/reserve
 
 /** Minimum gap between two explicit Deep Search recovery checks of one operation. */
 const RESEARCH_CHECK_COOLDOWN_SECONDS=15;
-export type MultiUserEnv=Parameters<typeof legacy.fetch>[1]&IdentityEnv&AiRateEnv;
+export type MultiUserEnv=Parameters<typeof legacy.fetch>[1]&IdentityEnv&AiRateEnv&RequestLimitEnv;
 type Batch=Parameters<typeof legacy.queue>[0];
 function revalidated(response:Response){const headers=new Headers(response.headers);headers.set('Cache-Control','private, no-store');headers.set('Vary','Cookie');headers.set('X-Content-Type-Options','nosniff');return new Response(response.body,{status:response.status,headers})}
 // The member is already verified by `authenticate`. Their id travels to the inner
@@ -35,7 +36,6 @@ function revalidated(response:Response){const headers=new Headers(response.heade
 function internalRequest(request:Request){
  const headers=new Headers(request.headers);headers.delete('Authorization');headers.delete('Cookie');return new Request(request,{headers});
 }
-function allowanceMessage(label:string,resetsAt:string){return `${label} has no free runs remaining this week. The allowance resets ${new Date(resetsAt).toISOString()}.`}
 export default {
  async fetch(request:Request,env:MultiUserEnv,ctx:ExecutionContext):Promise<Response>{
   const path=new URL(request.url).pathname;
@@ -44,6 +44,7 @@ export default {
   try{
    const auth=await authRoute(request,env);if(auth)return auth;
    const member=await authenticate(request,env);verifyOrigin(request,env);
+   await withinLimits(request,env,member);
    if(member.role!=='owner'&&/^\/api\/wines\/[^/]+\/(reference-preview|reference-review|reference-suggestion|producer-name-review)$/.test(path))throw new ApiError(403,'Owner access required');
    if(request.headers.has('X-WineLog-Account')&&request.headers.get('X-WineLog-Account')!==member.id)throw new ApiError(409,'Account changed; reload this page');
    // Every provider request still carries an operation context for idempotency,
@@ -58,20 +59,25 @@ export default {
     return json({...wallet,actionAccess:await memberAiAccess(env.DB,member.id),sponsoredAi:true});
    }
    const direct=await creditRead(request,env,member)??await rolloutRoute(request,env,member)??await adminRoute(request,env,member)??await socialRoute(request,env,member,ctx);if(direct)return direct;
+   // A batch asks for its run only when every photo is in. Without a run left, say so before any upload.
+   if(path==='/api/batch-recognition/sessions'&&request.method==='POST'&&member.role==='member'){
+    const access=await memberAiActionAccess(env.DB,member.id,'scan_batch');
+    if(access.accessMode==='allowance'&&!access.remaining)throw new ApiError(429,allowanceMessage(access));
+   }
    if(path==='/api/credits/quotes'&&request.method==='POST'){
     const url=new URL(request.url),target=url.searchParams.get('path')||'';if(!target.startsWith('/api/')||target.includes('?')||!aiRoute(target,'POST'))throw new ApiError(400,'Invalid quote target');
     const original=new Request(new URL(target,env.APP_URL),request),quoted=await quote(original,env,member);
     if(member.role==='member'&&quoted.units.length){
      const action=memberActionForRequest(original);if(!action)throw new ApiError(503,'This AI action has no member access policy');
      const access=await memberAiActionAccess(env.DB,member.id,action);
-     if(access.accessMode==='allowance'&&!access.remaining)throw new ApiError(429,allowanceMessage(access.label,access.resetsAt));
+     if(access.accessMode==='allowance'&&!access.remaining)throw new ApiError(429,allowanceMessage(access));
      return json({...quoted,access:access.accessMode==='included'?'included':'action_allowance',actionAccess:access});
     }
     return json({...quoted,access:member.role==='owner'?'owner':'reused'});
    }
    if(aiRoute(path,request.method)){
-    const observedUsd=member.role==='owner'?0:(await deploymentAiCost(env.DB,env)).usd;
-    const {operation,existing,joined}=await reserve(request,env,member,observedUsd),operationUnits=JSON.parse(operation.units_json) as Array<{action:string;targetId?:string;scope?:string;parentOperationId?:string}>;
+    const observed=member.role==='owner'?undefined:await observedAiCost(env.DB,env);
+    const {operation,existing,joined}=await reserve(request,env,member,observed),operationUnits=JSON.parse(operation.units_json) as Array<{action:string;targetId?:string;scope?:string;parentOperationId?:string}>;
     // A Batch Scan retry joins the submission still holding the batch's
     // reservation, and runs its recovery under that same operation: the retry
     // is not reserved, charged or counted against an allowance a second time.
@@ -90,7 +96,7 @@ export default {
      const continuation=action==='scan_sheet'&&operationUnits.every(unit=>Boolean(unit.parentOperationId));
      if(!continuation){
       const claim=await reserveMemberAiAllowance(env.DB,member.id,operation.id,action);
-      if(!claim.allowed){const message=allowanceMessage(claim.access.label,claim.access.resetsAt);if(!existing)await settle(env.DB,operation,0,{body:{error:message},status:429},false);throw new ApiError(429,message)}
+      if(!claim.allowed){const message=allowanceMessage(claim.access);if(!existing)await settle(env.DB,operation,0,{body:{error:message},status:429},false);throw new ApiError(429,message)}
      }
     }
     const following=await env.DB.prepare('SELECT operation_id FROM research_followers WHERE operation_id=?').bind(operation.id).first();

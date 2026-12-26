@@ -1,6 +1,6 @@
 import { ApiError,seconds,stamp } from './common';
 import type { CreditOperation } from './credits';
-import { reconcileOperation,settle } from './credits';
+import { reconcileOperation,releaseHeldOperation,settle } from './credits';
 import { meteredBucket } from './storage';
 import { outboxStatement } from '../../src/lib/credits/outbox';
 import { WINE_RESEARCH_RECOVERY_MS } from '../../src/lib/research/recoveryPolicy';
@@ -97,6 +97,13 @@ export async function maintainOperation(db:D1Database,op:CreditOperation){
  if(!['reserved','running','review'].includes(op.status))return;
  if(await recoverSavedWineReply(db,op))return;
  if(await recoverSavedProducerReply(db,op))return;
+ // Held work used to wait until the owner pressed Release, however long that
+ // took, keeping its place at the AI from everyone else. After the recovery
+ // window nothing can still be saved from it. A Deep Search closes itself.
+ if(op.status==='review'&&!op.path.endsWith('/deep-search')&&Date.parse(op.created_at)<Date.now()-WINE_RESEARCH_RECOVERY_MS
+  &&!await db.prepare('SELECT 1 FROM queue_outbox o JOIN queue_deliveries d ON d.id=o.id WHERE o.operation_id=? AND d.done=0 AND d.lease_until>? LIMIT 1').bind(op.id,seconds()).first()){
+  await releaseHeldOperation(db,op.id,'WineLog could not confirm the outcome within two days. Any saved research is kept.');return;
+ }
  const winePath=op.path.match(/^\/api\/wines\/([^/]+)\/deep-search$/);
  if((op.status==='reserved'||winePath)&&Date.parse(op.created_at)<Date.now()-15*60_000&&!await db.prepare('SELECT id FROM queue_outbox WHERE operation_id=? LIMIT 1').bind(op.id).first()){
   // HTTP can stop after marking the operation running but before dispatch.

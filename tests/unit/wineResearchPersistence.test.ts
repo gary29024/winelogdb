@@ -1,6 +1,7 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import { isDeepSearchComplete } from '../../src/lib/research/completeness';
 import {realD1} from './support/realD1';
+import {befriendOwner} from './support/befriendOwner';
 import {quote,reserve,reconcileOperation,saveOperationResponse,settle,type CreditOperation} from '../../worker/multiUser/credits';
 import {memberAiActionAccess,reserveMemberAiAllowance} from '../../worker/multiUser/memberAccess';
 import {createWineResearchRun,getWineResearchRun,updateWineResearchRun} from '../../src/lib/research/backgroundJobs';
@@ -44,6 +45,7 @@ beforeEach(()=>{
  // SQLite migrations use wall-clock time; align the seeded budget with this test's clock.
  database.sql.prepare("UPDATE pilot_settings SET value_json=json_set(value_json,'$.cloudflareObservedMonth',?) WHERE id=1").run(new Date().toISOString().slice(0,7));
  database.sql.exec("INSERT INTO app_users(id,email,display_name,role) VALUES('alice','alice@example.com','Alice','member'); INSERT INTO credit_wallets(user_id) VALUES('alice'); INSERT INTO wines(id,owner_id,producer,wine_name,country,region,wine_style,created_at,updated_at) VALUES('krug','alice','Krug','Grande Cuvée 173ème Édition','France','Champagne','sparkling','now','now')");
+ befriendOwner(database.sql,owner);
  configureGeminiBatchGateway(undefined,env());
  vi.spyOn(console,'log').mockImplementation(()=>{});vi.spyOn(console,'warn').mockImplementation(()=>{});
 });

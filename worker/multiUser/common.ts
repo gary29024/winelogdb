@@ -17,7 +17,23 @@ export async function body(request:Request):Promise<Record<string,unknown>>{cons
 export function ownerOnly(member:Member){if(member.role!=='owner')throw new ApiError(403,'Owner access required')}
 export function textField(value:unknown,max=200){if(typeof value!=='string'||!value.trim()||value.length>max)throw new ApiError(400,'Invalid text field');return value.trim()}
 export function positive(value:unknown,max=1_000_000){if(!Number.isSafeInteger(value)||Number(value)<=0||Number(value)>max)throw new ApiError(400,'Expected a positive integer');return Number(value)}
-export type PilotSettings={memberLimit:number;memberStorageBytes:number;totalStorageBytes:number;aiConcurrency:number;aiDailyOperations:number;aiDailyEmbeddingRequests:number;researchRunsPerWeek?:number;aiMonthlyBudgetUsd:number;aiUnitBudgetUsd:number;cloudflareWarningUsd:number;cloudflareStopUsd:number;cloudflareObservedUsd:number;cloudflareObservedMonth:string;allowOverages:boolean;cloudflareAutoRolled?:boolean};
+export type PilotSettings={memberLimit:number;memberStorageBytes:number;totalStorageBytes:number;aiConcurrency:number;aiDailyOperations:number;aiDailyEmbeddingRequests:number;researchRunsPerWeek?:number;aiMonthlyBudgetUsd:number;aiUnitBudgetUsd:number;cloudflareWarningUsd:number;cloudflareStopUsd:number;cloudflareObservedUsd:number;cloudflareObservedMonth:string;allowOverages:boolean;cloudflareAutoRolled?:boolean;guestAiConcurrency?:number;guestAiDailyOperations?:number;guestAiMonthlyBudgetUsd?:number;guestStorageBytes?:number};
+const GB=1024**3;
+/**
+ * What guests (./guests.ts) may use together, until the owner chooses. Their AI
+ * actions are counted apart from everyone else's; their budget and photo
+ * storage are part of the totals, and leave more than half to the owner and
+ * friends.
+ */
+export function guestShares(value:PilotSettings){
+ const chosen=(amount:unknown,otherwise:number)=>typeof amount==='number'&&Number.isFinite(amount)&&amount>=0?amount:otherwise;
+ return {
+  guestAiConcurrency:chosen(value.guestAiConcurrency,4),
+  guestAiDailyOperations:chosen(value.guestAiDailyOperations,50),
+  guestAiMonthlyBudgetUsd:chosen(value.guestAiMonthlyBudgetUsd,Math.round(value.aiMonthlyBudgetUsd*40)/100),
+  guestStorageBytes:chosen(value.guestStorageBytes,value.totalStorageBytes?Math.floor(value.totalStorageBytes/4):2*GB)
+ };
+}
 /**
  * Pilot settings, rolled into the current month when needed.
  *
@@ -38,5 +54,5 @@ export async function settings(db:D1Database){
   await db.prepare("UPDATE pilot_settings SET value_json=json_set(value_json,'$.cloudflareObservedMonth',?,'$.cloudflareObservedUsd',0,'$.cloudflareAutoRolled',json('true')) WHERE id=1 AND json_extract(value_json,'$.cloudflareObservedMonth') IS NOT ?").bind(month,month).run();
   value={...value,cloudflareObservedMonth:month,cloudflareObservedUsd:0,cloudflareAutoRolled:true};
  }
- return {...value,researchRunsPerWeek:Number.isSafeInteger(value.researchRunsPerWeek)&&Number(value.researchRunsPerWeek)>0?Number(value.researchRunsPerWeek):2};
+ return {...value,...guestShares(value),researchRunsPerWeek:Number.isSafeInteger(value.researchRunsPerWeek)&&Number(value.researchRunsPerWeek)>0?Number(value.researchRunsPerWeek):2};
 }

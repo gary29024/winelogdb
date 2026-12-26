@@ -211,7 +211,7 @@ describe('credit transactions',()=>{
   expect(q.total).toBe(0);expect(q.units).toHaveLength(1);expect(q.units[0]).toMatchObject({action:'scan_group',credits:0,priceId:'pilot-free-scan-group'});
  });
  it('includes outstanding work in the provider budget',async()=>{
-  const q=await quote(request(),env(),member('alice'));await expect(reserve(request('{}',{'X-WineLog-Quote':q.id,'Idempotency-Key':'budget'}),env(),member('alice'),100)).rejects.toMatchObject({status:503,message:expect.stringContaining('monthly AI budget')});
+  const q=await quote(request(),env(),member('alice'));await expect(reserve(request('{}',{'X-WineLog-Quote':q.id,'Idempotency-Key':'budget'}),env(),member('alice'),{usd:100,guestUsd:0})).rejects.toMatchObject({status:503,message:expect.stringContaining('limit for this month')});
  });
 });
 describe('shared wines as recipient journal history',()=>{

@@ -46,6 +46,13 @@
       "dead_letter_queue": "winelog-research-dlq"
     }]
   },
+  // Against scripts, now that anyone can join (worker/multiUser/requestLimits.ts):
+  // sign-ins started from one connection, and requests by one member, photos
+  // included, in a minute. Cloudflare counts them in each of its locations.
+  "ratelimits": [
+    { "name": "SIGN_IN_LIMIT", "namespace_id": "98001", "simple": { "limit": 20, "period": 60 } },
+    { "name": "MEMBER_LIMIT", "namespace_id": "98002", "simple": { "limit": 1800, "period": 60 } }
+  ],
   // One data point per AI call, so spend is a time series the dashboard can
   // chart and alert on. D1 keeps the same numbers for the in-app panel; this is
   // what makes them visible in Cloudflare without a query.

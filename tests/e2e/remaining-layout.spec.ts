@@ -118,9 +118,41 @@ test('owner controls recover from an initial load failure',async({page})=>{
  await expect(page.getByText(/Sign-up is open/)).toBeVisible();
 });
 
+test('owner sets friends and everyone else apart',async({page})=>{
+ await mock(page);const saved:Record<string,unknown>={};
+ const policies=[{action:'scan_single',label:'Single wine scan',accessMode:'included',weeklyLimit:0,guestWeeklyLimit:20},{action:'wine_deep_search',label:'Wine Deep Search',accessMode:'allowance',weeklyLimit:2,guestWeeklyLimit:1}];
+ const members=[{...member,guest:0},{...member,id:'robin',display_name:'Robin',email:'robin@example.com',guest:1},{...member,id:'gone',display_name:'Gone',email:'gone@example.com',status:'suspended',guest:1}];
+ await page.route('**/api/admin/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path==='/api/admin/overview')return route.fulfill({json:{...overview,members,actionPolicies:policies}});
+  if(route.request().method()==='GET')return route.fallback();
+  saved[path]=route.request().postDataJSON();return route.fulfill({json:{ok:true}});
+ });
+ await page.goto('/admin?section=members');
+ const row=(name:string)=>page.locator('.settings-table tbody tr',{hasText:name});
+ await expect(row('Jamie')).toContainText('Friend');await expect(row('Robin')).toContainText('Not a friend');await expect(row('Gone')).toContainText('Suspended');
+ // A suspended member doesn't take up a place.
+ await expect(page.locator('.settings-kpis').getByText('2 of 25')).toBeVisible();
+ // Friends have scans without a limit, so extra runs of those are only for somebody else.
+ const [who,feature]=[0,1].map(index=>page.locator('.settings-grant select').nth(index));
+ await expect(feature.locator('option')).toHaveText(['Wine Deep Search']);
+ await who.selectOption('robin');
+ await expect(feature.locator('option')).toHaveText(['Single wine scan','Wine Deep Search']);
+ await page.getByRole('button',{name:'Access & budgets',exact:true}).click();
+ await expect(page.getByLabel('Single wine scan: no limit for your friends')).toBeChecked();
+ await expect(page.getByLabel('Single wine scan: runs a week for each friend')).toHaveCount(0);
+ await page.getByLabel('Single wine scan: runs a week for everyone else').fill('10');
+ await page.getByRole('group',{name:'Everyone else, together'}).getByLabel('Of the monthly AI budget (US$)').fill('4');
+ await fits(page);
+ await page.getByRole('button',{name:'Save changes'}).click();
+ await expect(page.getByText('Access & budgets saved.')).toBeVisible();
+ expect(saved['/api/admin/settings']).toMatchObject({guestAiMonthlyBudgetUsd:4,guestAiConcurrency:4,guestAiDailyOperations:50,memberLimit:25});
+ expect(saved['/api/admin/action-policies']).toEqual({policies:[{action:'scan_single',accessMode:'included',weeklyLimit:0,guestWeeklyLimit:10},{action:'wine_deep_search',accessMode:'allowance',weeklyLimit:2,guestWeeklyLimit:1}]});
+});
+
 test('owner budgets and review-count navigation stay contained',async({page})=>{
  await mock(page);
- await page.route('**/api/admin/overview',route=>route.fulfill({json:{...overview,actionPolicies:[{action:'recognition',label:'Scan wine',accessMode:'allowance',weeklyLimit:5}]}}));
+ await page.route('**/api/admin/overview',route=>route.fulfill({json:{...overview,actionPolicies:[{action:'recognition',label:'Scan wine',accessMode:'allowance',weeklyLimit:5,guestWeeklyLimit:2}]}}));
  await page.route('**/api/admin/rollout/status',route=>route.fulfill({json:{lwinCurrent:{total:500,automatic:260,manual:0,identityConflicts:240,fieldUpdates:0,needsReview:240,withoutLwin:0,optedOut:0},storage:{state:'not_started',objects:0},research:{state:'not_started',wines:{processed:0,total:0},producers:{processed:0,total:0}},lwin:{state:'not_started',total:0},lwinValidation:{state:'not_started',total:0,reviewItems:[]},lwinAi:{state:'not_started',total:0}}}));
  await page.goto('/admin?section=access');
  await expect(page.getByLabel('Total storage (GB)',{exact:true})).toHaveValue('8');

@@ -1,5 +1,6 @@
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 import { realD1 } from './support/realD1';
+import { befriendOwner } from './support/befriendOwner';
 import { quote,reserve } from '../../worker/multiUser/credits';
 import { stamp,type Member } from '../../worker/multiUser/common';
 import { createWineResearchRun,updateWineResearchRun } from '../../src/lib/research/backgroundJobs';
@@ -20,12 +21,13 @@ async function startScan(who=owner){
 }
 async function prepareResearch(wine:string,who=owner){
  const q=await quote(research(wine),env(),who),key=crypto.randomUUID();
- return {q,run:(observedUsd=0)=>reserve(research(wine,{'X-WineLog-Quote':q.id,'Idempotency-Key':key}),env(),who,observedUsd)};
+ return {q,run:(usd=0,guestUsd=0)=>reserve(research(wine,{'X-WineLog-Quote':q.id,'Idempotency-Key':key}),env(),who,{usd,guestUsd})};
 }
 function counts(){return Object.fromEntries(['credit_operations','credit_ledger','research_work','queue_outbox','research_followers'].map(table=>[table,database.sql.prepare(`SELECT count(*) AS n FROM ${table}`).get()!.n]))}
 beforeEach(()=>{
  database=realD1();
  database.sql.exec("INSERT INTO app_users(id,email,display_name,role) VALUES('member','member@example.com','Member','member'); INSERT INTO credit_wallets(user_id) VALUES('member')");
+ befriendOwner(database.sql,'member');
  settings({cloudflareObservedMonth:stamp().slice(0,7)});
  for(const who of [owner,member])for(const [id,producer,name] of [['one','Producer One','Wine One'],['two','Producer Two','Wine Two'],['overlap','Producer One','Other Wine']]){
   database.sql.prepare('INSERT INTO wines(id,owner_id,producer,wine_name,vintage,country,region,appellation,wine_style,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(`${who.id}-${id}`,who.id,producer,name,2020,'France','Burgundy',name,'red',stamp(),stamp());
@@ -154,7 +156,6 @@ describe('specific member admission errors',()=>{
   expect(counts()).toMatchObject({credit_operations:1,credit_ledger:1});
  });
  it('distinguishes a friend overlap appearing after the quote',async()=>{
-  database.sql.exec("INSERT INTO friendships(user_id,friend_id) VALUES('member','owner'),('owner','member')");
   const input=await prepareResearch('member-overlap',member);
   await (await prepareResearch('owner-one')).run();const before=counts();
   await expect(input.run()).rejects.toMatchObject({status:409,message:expect.stringContaining('A friend is researching part')});expect(counts()).toEqual(before);

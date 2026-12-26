@@ -51,8 +51,20 @@ describe('permanent friend codes and requests',()=>{
   await expect(send('bob','alice')).rejects.toMatchObject({status:409});expect(edges()).toBe(0);
   expect(db.sql.prepare('SELECT count(*) AS n FROM friend_requests').get()!.n).toBe(1);
  });
+ it('shows the sender only a user ID until the other person accepts: IDs can be guessed, names are often full names',async()=>{
+  db.sql.exec("UPDATE app_users SET handle='bobby',display_name='Robert Fullname' WHERE id='bob'");
+  const {id}=await send(),sent=await (await call('alice','requests'))!.json();
+  expect(sent).toEqual({incoming:[],outgoing:[{id,display_name:'@bobby',handle:null}]});expect(JSON.stringify(sent)).not.toContain('Robert');
+ });
+ it('does not let someone who was declined ask again for a month; the other person still can',async()=>{
+  const {id}=await send();await call('bob',`requests/${id}`,'DELETE');
+  await expect(send()).rejects.toMatchObject({status:409});expect((await send('carol','bob')).id).toBeTruthy();
+  const back=await send('bob','alice');await call('bob',`requests/${back.id}`,'DELETE');
+  db.sql.prepare("UPDATE friend_requests SET created_at=datetime('now','-31 days') WHERE id=?").run(id);
+  expect((await send()).id).toBeTruthy();
+ });
  it('supports declining and cancelling, and prevents acceptance of withdrawn requests',async()=>{
-  const first=await send();await call('bob',`requests/${first.id}`,'DELETE');await expect(call('bob',`requests/${first.id}/accept`,'POST',{})).rejects.toMatchObject({status:409});
+  const first=await send('bob','alice');await call('alice',`requests/${first.id}`,'DELETE');await expect(call('alice',`requests/${first.id}/accept`,'POST',{})).rejects.toMatchObject({status:409});
   const second=await send();await expect(call('carol',`requests/${second.id}`,'DELETE')).rejects.toMatchObject({status:404});await call('alice',`requests/${second.id}`,'DELETE');await expect(call('bob',`requests/${second.id}/accept`,'POST',{})).rejects.toMatchObject({status:409});expect(edges()).toBe(0);
  });
  it('handles concurrent sends and accepts atomically; replay cannot undo unfriend',async()=>{
